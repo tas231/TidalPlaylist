@@ -169,6 +169,7 @@ pip install --upgrade --no-cache-dir tidal-playlist-manager
 |---|---|
 | **Platform Switcher** | Use the `[ 🎵 TIDAL ]` and `[ 🟢 Spotify ]` tabs at the top of Panel A and Panel B to choose the music service for each side independently. |
 | **Dual-Pane View** | Select a playlist in Dropdown A and Dropdown B to inspect and manage two playlists side-by-side. |
+| **Public / Private & Share Link** | Click the `🔒 Private` / `🌐 Public` badge in the playlist header to toggle visibility in 1 click (or set it when creating/editing a playlist). Click `🔗` to copy the direct share URL! |
 | **Cross-Platform Transfer** | Set Panel A to TIDAL and Panel B to Spotify (or vice-versa). Select songs and click `Copy →` or `Move →` (or drag & drop). Matches via ISRC standard with Title/Artist fallback and shows a detailed transfer report. |
 | **In-Playlist Reordering (Drag & Drop)** | Grab any song by the grip handle (`⋮⋮`) on the left and drag it up or down. A cyan indicator line shows the drop position. The new order is saved directly to your cloud playlist. |
 | **Copy / Move Tracks** | Select tracks using checkboxes and click `Copy →` or `Move →`, or drag & drop songs directly between panels (hold <kbd>Alt</kbd> or <kbd>Shift</kbd> to move). |
@@ -255,8 +256,9 @@ All features are also available directly via the command-line interface:
 | `logout` | Log out and delete stored session | `./run.sh logout` |
 | `list` | List all user playlists | `./run.sh list` |
 | `show <pl>` | View tracks in a playlist | `./run.sh show "Chill Vibes"` |
-| `create <title>` | Create a new playlist | `./run.sh create "Workout" -d "High energy"` |
-| `rename <pl> <title>` | Rename an existing playlist | `./run.sh rename "Workout" "Gym Bangers"` |
+| `create <title>` | Create a new playlist (`--public` optional) | `./run.sh create "Workout" -d "High energy" --public` |
+| `rename <pl> <title>` | Rename / edit playlist (`--public` / `--private`) | `./run.sh rename "Workout" "Gym Bangers" --public` |
+| `visibility <pl>` | Toggle playlist public or private | `./run.sh visibility "1down1" --public` |
 | `delete-playlist <pl>` | Delete a playlist | `./run.sh delete-playlist "Old Mix" -y` |
 | `copy` | Copy tracks between playlists | `./run.sh copy --from "Pop" --to "Best Of" --indices 0,1,2-5` |
 | `move` | Move tracks between playlists | `./run.sh move --from "Inbox" --to "Favorites" --indices 0,3` |

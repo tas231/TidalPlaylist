@@ -645,6 +645,35 @@ body {
   font-weight: 500;
 }
 
+.stat-badge.badge-visibility {
+  cursor: pointer;
+  font-family: inherit;
+  font-size: 0.74rem;
+  line-height: 1.3;
+  transition: all 0.16s ease;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.stat-badge.badge-visibility:hover {
+  transform: translateY(-1px);
+  filter: brightness(1.15);
+}
+
+.stat-badge.badge-public {
+  background: rgba(16, 185, 129, 0.15);
+  border-color: rgba(16, 185, 129, 0.45);
+  color: #34d399;
+  font-weight: 600;
+}
+
+.stat-badge.badge-private {
+  background: rgba(148, 163, 184, 0.12);
+  border-color: rgba(148, 163, 184, 0.3);
+  color: var(--text-secondary);
+}
+
 .stat-badge.badge-dup {
   background: rgba(255, 61, 113, 0.15);
   border-color: rgba(255, 61, 113, 0.4);

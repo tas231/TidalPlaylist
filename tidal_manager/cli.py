@@ -93,13 +93,14 @@ def cmd_list(args: argparse.Namespace) -> None:
     client = TidalClient()
     try:
         playlists = client.list_playlists()
-        headers = ["#", "Playlist Name", "Tracks", "Duration", "Playlist ID"]
+        headers = ["#", "Playlist Name", "Tracks", "Duration", "Visibility", "Playlist ID"]
         rows = [
             [
                 str(i + 1),
                 p["name"],
                 str(p["num_tracks"]),
                 p["duration_formatted"],
+                "Public" if p.get("public") else "Private",
                 p["id"],
             ]
             for i, p in enumerate(playlists)
@@ -146,20 +147,55 @@ def cmd_create(args: argparse.Namespace) -> None:
     """Create a new playlist."""
     client = TidalClient()
     try:
-        res = client.create_playlist(title=args.title, description=args.description or "")
-        print(f"[SUCCESS] Created playlist '{res['name']}' (ID: {res['id']})")
+        res = client.create_playlist(
+            title=args.title,
+            description=args.description or "",
+            public=bool(getattr(args, "public", False)),
+        )
+        vis_label = "public" if res.get("public") else "private"
+        print(f"[SUCCESS] Created {vis_label} playlist '{res['name']}' (ID: {res['id']})")
+        if res.get("public") and res.get("share_url"):
+            print(f"          Share URL: {res['share_url']}")
     except Exception as e:
         print(f"[ERROR] {e}")
         sys.exit(1)
 
 
 def cmd_rename(args: argparse.Namespace) -> None:
-    """Rename a playlist."""
+    """Rename a playlist and optionally update description or visibility."""
     client = TidalClient()
     try:
         pl = client.resolve_playlist(args.playlist)
-        res = client.rename_playlist(playlist_id=pl.id, new_title=args.new_title, new_description=args.description)
-        print(f"[SUCCESS] Renamed playlist to '{res['name']}'")
+        public_arg: Optional[bool] = None
+        if getattr(args, "public", False):
+            public_arg = True
+        elif getattr(args, "private", False):
+            public_arg = False
+
+        res = client.rename_playlist(
+            playlist_id=pl.id,
+            new_title=args.new_title,
+            new_description=args.description,
+            public=public_arg,
+        )
+        vis_label = "public" if res.get("public") else "private"
+        print(f"[SUCCESS] Updated playlist '{res['name']}' ({vis_label})")
+    except Exception as e:
+        print(f"[ERROR] {e}")
+        sys.exit(1)
+
+
+def cmd_visibility(args: argparse.Namespace) -> None:
+    """Set a playlist to public or private."""
+    client = TidalClient()
+    try:
+        pl = client.resolve_playlist(args.playlist)
+        make_public = bool(args.public)
+        res = client.set_playlist_visibility(playlist_id=pl.id, public=make_public)
+        vis_label = "PUBLIC" if res.get("public") else "PRIVATE"
+        print(f"[SUCCESS] Playlist '{res['name']}' is now {vis_label}")
+        if res.get("public") and res.get("share_url"):
+            print(f"          Share URL: {res['share_url']}")
     except Exception as e:
         print(f"[ERROR] {e}")
         sys.exit(1)
@@ -475,7 +511,7 @@ def cmd_web(args: argparse.Namespace) -> None:
     url = f"http://{host}:{port}"
 
     print(f"\n=======================================================")
-    print(f"  TIDAL & Spotify Playlist Manager Web UI v1.5.2")
+    print(f"  TIDAL & Spotify Playlist Manager Web UI v1.6.0")
     print(f"  Running at: {url}")
     print(f"  Press Ctrl+C to stop the server.")
     print(f"=======================================================\n")
@@ -529,6 +565,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_create = subparsers.add_parser("create", help="Create a new playlist")
     p_create.add_argument("title", help="Playlist title")
     p_create.add_argument("--description", "-d", help="Optional playlist description")
+    p_create.add_argument("--public", action="store_true", help="Make the newly created playlist public")
     p_create.set_defaults(func=cmd_create)
 
     # rename
@@ -536,7 +573,18 @@ def build_parser() -> argparse.ArgumentParser:
     p_rename.add_argument("playlist", help="Playlist ID or current Title")
     p_rename.add_argument("new_title", help="New playlist title")
     p_rename.add_argument("--description", "-d", help="Optional updated description")
+    ren_vis = p_rename.add_mutually_exclusive_group()
+    ren_vis.add_argument("--public", action="store_true", help="Set playlist to public")
+    ren_vis.add_argument("--private", action="store_true", help="Set playlist to private")
     p_rename.set_defaults(func=cmd_rename)
+
+    # visibility
+    p_vis = subparsers.add_parser("visibility", help="Set playlist visibility to public or private")
+    p_vis.add_argument("playlist", help="Playlist ID or Title")
+    vis_group = p_vis.add_mutually_exclusive_group(required=True)
+    vis_group.add_argument("--public", action="store_true", help="Make playlist public")
+    vis_group.add_argument("--private", action="store_true", help="Make playlist private")
+    p_vis.set_defaults(func=cmd_visibility)
 
     # delete-playlist
     p_del = subparsers.add_parser("delete-playlist", help="Delete a playlist")

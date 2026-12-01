@@ -48,11 +48,17 @@ spotify_client = SpotifyClient()
 class CreatePlaylistRequest(BaseModel):
     name: str = Field(..., min_length=1, description="Playlist title")
     description: Optional[str] = Field("", description="Optional playlist description")
+    public: Optional[bool] = Field(False, description="Whether playlist should be public")
 
 
 class RenamePlaylistRequest(BaseModel):
     name: str = Field(..., min_length=1, description="New playlist title")
     description: Optional[str] = Field(None, description="Optional updated description")
+    public: Optional[bool] = Field(None, description="Optional updated public/private visibility")
+
+
+class PlaylistVisibilityRequest(BaseModel):
+    public: bool = Field(..., description="True to make playlist public, False for private")
 
 
 class TrackOperationRequest(BaseModel):
@@ -341,7 +347,11 @@ def create_platform_playlist(platform: str, payload: CreatePlaylistRequest):
     """Create a new playlist on specified platform ('tidal' or 'spotify')."""
     target_client = get_platform_client(platform)
     try:
-        return target_client.create_playlist(title=payload.name, description=payload.description or "")
+        return target_client.create_playlist(
+            title=payload.name,
+            description=payload.description or "",
+            public=bool(payload.public),
+        )
     except Exception as e:
         raise HTTPException(status_code=400, detail=str(e))
 
@@ -359,14 +369,26 @@ def get_platform_playlist_details(platform: str, playlist_id: str):
 @app.put("/api/{platform}/playlists/{playlist_id}")
 @app.patch("/api/{platform}/playlists/{playlist_id}")
 def rename_platform_playlist(platform: str, playlist_id: str, payload: RenamePlaylistRequest):
-    """Rename a playlist on specified platform ('tidal' or 'spotify')."""
+    """Rename a playlist and/or update visibility on specified platform ('tidal' or 'spotify')."""
     target_client = get_platform_client(platform)
     try:
         return target_client.rename_playlist(
             playlist_id=playlist_id,
             new_title=payload.name,
             new_description=payload.description,
+            public=payload.public,
         )
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@app.put("/api/{platform}/playlists/{playlist_id}/visibility")
+@app.post("/api/{platform}/playlists/{playlist_id}/visibility")
+def set_platform_playlist_visibility(platform: str, playlist_id: str, payload: PlaylistVisibilityRequest):
+    """Toggle public/private visibility of a playlist on specified platform."""
+    target_client = get_platform_client(platform)
+    try:
+        return target_client.set_playlist_visibility(playlist_id=playlist_id, public=payload.public)
     except Exception as e:
         raise HTTPException(status_code=400, detail=str(e))
 
@@ -607,7 +629,11 @@ def create_playlist(payload: CreatePlaylistRequest):
     """Create a new playlist."""
     ensure_authenticated()
     try:
-        return client.create_playlist(title=payload.name, description=payload.description or "")
+        return client.create_playlist(
+            title=payload.name,
+            description=payload.description or "",
+            public=bool(payload.public),
+        )
     except Exception as e:
         raise HTTPException(status_code=400, detail=str(e))
 
@@ -625,14 +651,26 @@ def get_playlist_details(playlist_id: str):
 @app.put("/api/playlists/{playlist_id}")
 @app.patch("/api/playlists/{playlist_id}")
 def rename_playlist(playlist_id: str, payload: RenamePlaylistRequest):
-    """Rename a playlist and/or update its description."""
+    """Rename a playlist and/or update its description and visibility."""
     ensure_authenticated()
     try:
         return client.rename_playlist(
             playlist_id=playlist_id,
             new_title=payload.name,
             new_description=payload.description,
+            public=payload.public,
         )
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@app.put("/api/playlists/{playlist_id}/visibility")
+@app.post("/api/playlists/{playlist_id}/visibility")
+def set_playlist_visibility(playlist_id: str, payload: PlaylistVisibilityRequest):
+    """Set playlist visibility to public or private."""
+    ensure_authenticated()
+    try:
+        return client.set_playlist_visibility(playlist_id=playlist_id, public=payload.public)
     except Exception as e:
         raise HTTPException(status_code=400, detail=str(e))
 

@@ -299,6 +299,8 @@ class SpotifyClient:
                 image_url = images[0].get("url") if images else ""
                 tracks_total = p.get("tracks", {}).get("total", 0)
 
+                share_url = (p.get("external_urls") or {}).get("spotify") or f"https://open.spotify.com/playlist/{p['id']}"
+
                 playlists.append({
                     "id": p["id"],
                     "name": p.get("name", "Untitled Playlist"),
@@ -308,7 +310,8 @@ class SpotifyClient:
                     "duration_formatted": "",
                     "image": image_url,
                     "is_user_playlist": is_user,
-                    "public": p.get("public", False),
+                    "public": bool(p.get("public", False)),
+                    "share_url": share_url,
                     "owner": p.get("owner", {}).get("display_name") or owner_id or "",
                     "platform": "spotify",
                 })
@@ -397,6 +400,8 @@ class SpotifyClient:
         else:
             duration_formatted = f"{mins} min"
 
+        share_url = (pl.get("external_urls") or {}).get("spotify") or f"https://open.spotify.com/playlist/{pl['id']}"
+
         return {
             "id": pl["id"],
             "name": pl.get("name", "Untitled Playlist"),
@@ -406,7 +411,8 @@ class SpotifyClient:
             "duration_formatted": duration_formatted,
             "image": image_url,
             "is_user_playlist": is_user,
-            "public": pl.get("public", False),
+            "public": bool(pl.get("public", False)),
+            "share_url": share_url,
             "platform": "spotify",
             "tracks": tracks,
         }
@@ -419,10 +425,11 @@ class SpotifyClient:
         payload = {
             "name": title.strip(),
             "description": description.strip() if description else "",
-            "public": public,
+            "public": bool(public),
         }
         resp = self._request("POST", f"/users/{user_id}/playlists", json=payload)
         data = resp.json()
+        share_url = (data.get("external_urls") or {}).get("spotify") or f"https://open.spotify.com/playlist/{data['id']}"
         return {
             "id": data["id"],
             "name": data["name"],
@@ -432,18 +439,45 @@ class SpotifyClient:
             "duration_formatted": "0 min",
             "image": "",
             "is_user_playlist": True,
-            "public": data.get("public", False),
+            "public": bool(data.get("public", bool(public))),
+            "share_url": share_url,
             "platform": "spotify",
         }
 
-    def rename_playlist(self, playlist_id: str, new_title: str, new_description: Optional[str] = None) -> Dict[str, Any]:
-        """Update playlist name and optional description."""
+    def rename_playlist(
+        self,
+        playlist_id: str,
+        new_title: str,
+        new_description: Optional[str] = None,
+        public: Optional[bool] = None,
+    ) -> Dict[str, Any]:
+        """Update playlist name, optional description, and optional public/private visibility."""
         payload: Dict[str, Any] = {"name": new_title.strip()}
         if new_description is not None:
             payload["description"] = new_description.strip()
+        if public is not None:
+            payload["public"] = bool(public)
 
         self._request("PUT", f"/playlists/{playlist_id}", json=payload)
-        return {"id": playlist_id, "name": new_title.strip(), "description": new_description or ""}
+        res: Dict[str, Any] = {
+            "id": playlist_id,
+            "name": new_title.strip(),
+            "description": new_description or "",
+            "share_url": f"https://open.spotify.com/playlist/{playlist_id}",
+        }
+        if public is not None:
+            res["public"] = bool(public)
+        return res
+
+    def set_playlist_visibility(self, playlist_id: str, public: bool) -> Dict[str, Any]:
+        """Set a Spotify playlist to public or private."""
+        self._request("PUT", f"/playlists/{playlist_id}", json={"public": bool(public)})
+        return {
+            "id": playlist_id,
+            "public": bool(public),
+            "share_url": f"https://open.spotify.com/playlist/{playlist_id}",
+            "platform": "spotify",
+        }
 
     def delete_playlist(self, playlist_id: str) -> bool:
         """Unfollow/delete a Spotify playlist."""

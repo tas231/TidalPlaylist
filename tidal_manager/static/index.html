@@ -173,7 +173,10 @@
                 <div class="pl-title-line">
                   <h3 id="title-a" class="pl-title">Playlist Title</h3>
                   <div class="pl-quick-manage">
-                    <button id="btn-rename-a" class="btn btn-action-pill" title="Rename Playlist">
+                    <button id="btn-share-a" class="btn btn-action-pill" title="Copy Playlist Share Link">
+                      🔗
+                    </button>
+                    <button id="btn-rename-a" class="btn btn-action-pill" title="Edit Playlist (Title, Description &amp; Visibility)">
                       ✎
                     </button>
                     <button id="btn-delete-a" class="btn btn-action-pill btn-danger-pill" title="Delete Playlist">
@@ -183,6 +186,7 @@
                 </div>
                 <p id="desc-a" class="pl-desc"></p>
                 <div class="pl-stats">
+                  <button type="button" id="btn-visibility-a" class="stat-badge badge-visibility badge-private" title="Click to toggle Public / Private">🔒 Private</button>
                   <span id="badge-tracks-a" class="stat-badge">0 tracks</span>
                   <span id="badge-duration-a" class="stat-badge">0 min</span>
                   <span id="badge-dup-a" class="stat-badge badge-dup hidden">0 dups</span>
@@ -314,7 +318,10 @@
                 <div class="pl-title-line">
                   <h3 id="title-b" class="pl-title">Playlist Title</h3>
                   <div class="pl-quick-manage">
-                    <button id="btn-rename-b" class="btn btn-action-pill" title="Rename Playlist">
+                    <button id="btn-share-b" class="btn btn-action-pill" title="Copy Playlist Share Link">
+                      🔗
+                    </button>
+                    <button id="btn-rename-b" class="btn btn-action-pill" title="Edit Playlist (Title, Description &amp; Visibility)">
                       ✎
                     </button>
                     <button id="btn-delete-b" class="btn btn-action-pill btn-danger-pill" title="Delete Playlist">
@@ -324,6 +331,7 @@
                 </div>
                 <p id="desc-b" class="pl-desc"></p>
                 <div class="pl-stats">
+                  <button type="button" id="btn-visibility-b" class="stat-badge badge-visibility badge-private" title="Click to toggle Public / Private">🔒 Private</button>
                   <span id="badge-tracks-b" class="stat-badge">0 tracks</span>
                   <span id="badge-duration-b" class="stat-badge">0 min</span>
                   <span id="badge-dup-b" class="stat-badge badge-dup hidden">0 dups</span>
@@ -675,6 +683,11 @@
         
         <label class="form-label" for="new-pl-desc">Description (Optional)</label>
         <textarea id="new-pl-desc" class="form-textarea" placeholder="Add an optional description..."></textarea>
+
+        <label class="checkbox-label" style="margin-top: 12px;">
+          <input type="checkbox" id="new-pl-public">
+          <span>🌐 Make playlist public (visible on profile &amp; via share link)</span>
+        </label>
       </div>
       <div class="modal-footer">
         <button class="btn btn-ghost" data-close="modal-create">Cancel</button>
@@ -683,21 +696,26 @@
     </div>
   </div>
 
-  <!-- Modal: Rename Playlist -->
+  <!-- Modal: Edit / Rename Playlist -->
   <div id="modal-rename" class="modal-overlay hidden">
     <div class="modal-content">
       <div class="modal-header">
-        <h3 id="rename-modal-title">Rename Playlist</h3>
+        <h3 id="rename-modal-title">Edit Playlist</h3>
         <button class="btn-close-modal" data-close="modal-rename">&times;</button>
       </div>
       <div class="modal-body">
         <input type="hidden" id="rename-pl-id">
         <input type="hidden" id="rename-pl-pane">
-        <label class="form-label" for="rename-pl-title">New Title *</label>
+        <label class="form-label" for="rename-pl-title">Title *</label>
         <input type="text" id="rename-pl-title" class="form-input" required>
 
         <label class="form-label" for="rename-pl-desc">Description</label>
         <textarea id="rename-pl-desc" class="form-textarea"></textarea>
+
+        <label class="checkbox-label" style="margin-top: 12px;">
+          <input type="checkbox" id="rename-pl-public">
+          <span>🌐 Public playlist (visible on profile &amp; via share link)</span>
+        </label>
       </div>
       <div class="modal-footer">
         <button class="btn btn-ghost" data-close="modal-rename">Cancel</button>

@@ -49,6 +49,14 @@ class DummyPlaylist:
             self.description = description
         return True
 
+    def set_playlist_public(self):
+        self.public = True
+        return True
+
+    def set_playlist_private(self):
+        self.public = False
+        return True
+
     def delete(self):
         return True
 
@@ -409,6 +417,28 @@ class TestTidalClient(unittest.TestCase):
         res = self.client.reorder_track("p1", 0, 2)
         self.assertTrue(res)
         self.assertTrue(dummy_pl.move_by_index.called)
+
+    def test_create_and_toggle_public_visibility(self):
+        new_pl = DummyPlaylist("pl-pub-1", "1down1", [], "down")
+        self.client.session.user.create_playlist = MagicMock(return_value=new_pl)
+        self.client.get_playlist_obj = MagicMock(return_value=new_pl)
+
+        # Create directly as public
+        created = self.client.create_playlist("1down1", "down", public=True)
+        self.assertTrue(created["public"])
+        self.assertTrue(new_pl.public)
+        self.assertIn("290abe19" if "290abe19" in new_pl.id else "pl-pub-1", created["share_url"])
+
+        # Switch to private via set_playlist_visibility
+        vis_priv = self.client.set_playlist_visibility("pl-pub-1", public=False)
+        self.assertFalse(vis_priv["public"])
+        self.assertFalse(new_pl.public)
+
+        # Switch back to public via rename_playlist
+        renamed = self.client.rename_playlist("pl-pub-1", "1down1 Renamed", "updated", public=True)
+        self.assertEqual(renamed["name"], "1down1 Renamed")
+        self.assertTrue(renamed["public"])
+        self.assertTrue(new_pl.public)
 
 
 if __name__ == "__main__":

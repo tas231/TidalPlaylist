@@ -105,6 +105,8 @@ const el = {
   imgA: document.getElementById("img-a"),
   titleA: document.getElementById("title-a"),
   descA: document.getElementById("desc-a"),
+  btnVisibilityA: document.getElementById("btn-visibility-a"),
+  btnShareA: document.getElementById("btn-share-a"),
   badgeTracksA: document.getElementById("badge-tracks-a"),
   badgeDurationA: document.getElementById("badge-duration-a"),
   badgeDupA: document.getElementById("badge-dup-a"),
@@ -132,6 +134,8 @@ const el = {
   imgB: document.getElementById("img-b"),
   titleB: document.getElementById("title-b"),
   descB: document.getElementById("desc-b"),
+  btnVisibilityB: document.getElementById("btn-visibility-b"),
+  btnShareB: document.getElementById("btn-share-b"),
   badgeTracksB: document.getElementById("badge-tracks-b"),
   badgeDurationB: document.getElementById("badge-duration-b"),
   badgeDupB: document.getElementById("badge-dup-b"),
@@ -229,6 +233,7 @@ const el = {
   newPlPlatform: document.getElementById("new-pl-platform"),
   newPlTitle: document.getElementById("new-pl-title"),
   newPlDesc: document.getElementById("new-pl-desc"),
+  newPlPublic: document.getElementById("new-pl-public"),
   btnSubmitCreate: document.getElementById("btn-submit-create"),
 
   modalRename: document.getElementById("modal-rename"),
@@ -237,6 +242,7 @@ const el = {
   renamePlPane: document.getElementById("rename-pl-pane"),
   renamePlTitle: document.getElementById("rename-pl-title"),
   renamePlDesc: document.getElementById("rename-pl-desc"),
+  renamePlPublic: document.getElementById("rename-pl-public"),
   btnSubmitRename: document.getElementById("btn-submit-rename"),
 
   modalSplit: document.getElementById("modal-split"),
@@ -666,6 +672,7 @@ async function loadPlaylistDetails(paneKey, playlistId) {
     descEl.textContent = data.description || "No description";
     badgeTracks.textContent = `${data.num_tracks} tracks`;
     badgeDur.textContent = data.duration_formatted;
+    renderVisibilityBadge(paneKey, Boolean(data.public), data.is_user_playlist !== false);
 
     if (data.num_tracks > 99) {
       btnSplit.classList.add("split-pill");
@@ -2163,9 +2170,96 @@ async function addSingleTrackToPlaylist(paneKey, playlistId, trackId, trackName)
 // Modals & Splits
 // ============================================================================
 
+function renderVisibilityBadge(paneKey, isPublic, isUserPlaylist = true) {
+  const isA = paneKey === "paneA";
+  const btnVis = isA ? el.btnVisibilityA : el.btnVisibilityB;
+  if (!btnVis) return;
+
+  btnVis.classList.toggle("badge-public", Boolean(isPublic));
+  btnVis.classList.toggle("badge-private", !isPublic);
+  btnVis.textContent = isPublic ? "🌐 Public" : "🔒 Private";
+
+  if (!isUserPlaylist) {
+    btnVis.disabled = true;
+    btnVis.style.cursor = "default";
+    btnVis.title = isPublic ? "Public playlist (owned by another user)" : "Private playlist (owned by another user)";
+  } else {
+    btnVis.disabled = false;
+    btnVis.style.cursor = "pointer";
+    btnVis.title = isPublic
+      ? "Playlist is PUBLIC (visible via share link & profile). Click to make Private."
+      : "Playlist is PRIVATE (only visible to you). Click to make Public!";
+  }
+}
+
+async function togglePlaylistVisibility(paneKey) {
+  const pState = state[paneKey];
+  if (!pState.details || !pState.playlistId) {
+    showToast("Select a playlist first", "error");
+    return;
+  }
+  if (pState.details.is_user_playlist === false) {
+    showToast("Only your own playlists can change visibility", "warning");
+    return;
+  }
+
+  const platform = pState.platform || "tidal";
+  const nextPublic = !Boolean(pState.details.public);
+
+  try {
+    const res = await api(`/api/${platform}/playlists/${pState.playlistId}/visibility`, {
+      method: "PUT",
+      body: JSON.stringify({ public: nextPublic }),
+    });
+
+    pState.details.public = Boolean(res.public);
+    if (res.share_url) {
+      pState.details.share_url = res.share_url;
+    }
+    renderVisibilityBadge(paneKey, pState.details.public, true);
+
+    if (pState.details.public) {
+      showToast(`🌐 '${pState.details.name}' is now PUBLIC!`, "success");
+    } else {
+      showToast(`🔒 '${pState.details.name}' is now PRIVATE.`, "info");
+    }
+  } catch (err) {
+    showToast(`Failed to update visibility: ${err.message}`, "error");
+  }
+}
+
+async function copyPlaylistShareLink(paneKey) {
+  const pState = state[paneKey];
+  if (!pState.details || !pState.playlistId) {
+    showToast("Select a playlist first", "error");
+    return;
+  }
+
+  const platform = pState.platform || "tidal";
+  const shareUrl =
+    pState.details.share_url ||
+    (platform === "spotify"
+      ? `https://open.spotify.com/playlist/${pState.playlistId}`
+      : `https://listen.tidal.com/playlist/${pState.playlistId}`);
+
+  try {
+    await navigator.clipboard.writeText(shareUrl);
+    if (pState.details.public) {
+      showToast("🔗 Public Share Link copied to clipboard!", "success");
+    } else {
+      showToast("🔗 Link copied! Note: Playlist is still Private — click '🔒 Private' to make it Public for others.", "warning", 5500);
+    }
+  } catch (err) {
+    showToast(`Share URL: ${shareUrl}`, "info", 6000);
+  }
+}
+
 function openCreateModal() {
   el.newPlTitle.value = "";
   el.newPlDesc.value = "";
+  if (el.newPlPublic) {
+    el.newPlPublic.checked = false;
+  }
   if (el.newPlPlatform) {
     el.newPlPlatform.value = state.paneA.platform || "tidal";
   }
@@ -2176,6 +2270,7 @@ function openCreateModal() {
 async function submitCreatePlaylist() {
   const title = el.newPlTitle.value.trim();
   const desc = el.newPlDesc.value.trim();
+  const isPublic = el.newPlPublic ? el.newPlPublic.checked : false;
   const platform = el.newPlPlatform ? el.newPlPlatform.value : "tidal";
   if (!title) {
     showToast("Please enter a playlist title", "error");
@@ -2191,10 +2286,11 @@ async function submitCreatePlaylist() {
   try {
     const res = await api(`/api/${platform}/playlists`, {
       method: "POST",
-      body: JSON.stringify({ name: title, description: desc }),
+      body: JSON.stringify({ name: title, description: desc, public: isPublic }),
     });
 
-    showToast(`Playlist '${res.name}' created on ${platform.toUpperCase()}!`, "success");
+    const visTag = res.public ? " (Public 🌐)" : "";
+    showToast(`Playlist '${res.name}'${visTag} created on ${platform.toUpperCase()}!`, "success");
     closeModal(el.modalCreate);
     await loadPlaylists();
 
@@ -2220,10 +2316,13 @@ function openRenameModal(paneKey) {
   el.renamePlId.value = pState.playlistId;
   if (el.renamePlPane) el.renamePlPane.value = paneKey;
   if (el.renameModalTitle) {
-    el.renameModalTitle.textContent = `Rename ${pState.platform.toUpperCase()} Playlist`;
+    el.renameModalTitle.textContent = `Edit ${pState.platform.toUpperCase()} Playlist`;
   }
   el.renamePlTitle.value = pState.details.name || "";
   el.renamePlDesc.value = pState.details.description || "";
+  if (el.renamePlPublic) {
+    el.renamePlPublic.checked = Boolean(pState.details.public);
+  }
   el.modalRename.classList.remove("hidden");
   el.renamePlTitle.focus();
 }
@@ -2234,6 +2333,7 @@ async function submitRenamePlaylist() {
   const platform = state[paneKey]?.platform || "tidal";
   const title = el.renamePlTitle.value.trim();
   const desc = el.renamePlDesc.value.trim();
+  const isPublic = el.renamePlPublic ? el.renamePlPublic.checked : undefined;
 
   if (!title) {
     showToast("Title cannot be empty", "error");
@@ -2241,12 +2341,17 @@ async function submitRenamePlaylist() {
   }
 
   try {
+    const payload = { name: title, description: desc };
+    if (isPublic !== undefined) {
+      payload.public = isPublic;
+    }
+
     const res = await api(`/api/${platform}/playlists/${playlistId}`, {
       method: "PUT",
-      body: JSON.stringify({ name: title, description: desc }),
+      body: JSON.stringify(payload),
     });
 
-    showToast(`Renamed playlist to '${res.name}'`, "success");
+    showToast(`Saved changes to '${res.name}'`, "success");
     closeModal(el.modalRename);
     await loadPanePlaylists(paneKey);
     if (state[paneKey].playlistId === playlistId) {
@@ -2427,6 +2532,8 @@ function setupEventListeners() {
   el.btnRemoveLocalA.addEventListener("click", () => openRemoveLocalModal("paneA"));
   el.btnShuffleA.addEventListener("click", () => handleShufflePlaylist("paneA"));
   el.btnExportA.addEventListener("click", () => openExportModal("paneA"));
+  if (el.btnVisibilityA) el.btnVisibilityA.addEventListener("click", () => togglePlaylistVisibility("paneA"));
+  if (el.btnShareA) el.btnShareA.addEventListener("click", () => copyPlaylistShareLink("paneA"));
   el.btnRenameA.addEventListener("click", () => openRenameModal("paneA"));
   el.btnDeleteA.addEventListener("click", () => openDeletePlaylistModal("paneA"));
 
@@ -2442,6 +2549,8 @@ function setupEventListeners() {
   el.btnRemoveLocalB.addEventListener("click", () => openRemoveLocalModal("paneB"));
   el.btnShuffleB.addEventListener("click", () => handleShufflePlaylist("paneB"));
   el.btnExportB.addEventListener("click", () => openExportModal("paneB"));
+  if (el.btnVisibilityB) el.btnVisibilityB.addEventListener("click", () => togglePlaylistVisibility("paneB"));
+  if (el.btnShareB) el.btnShareB.addEventListener("click", () => copyPlaylistShareLink("paneB"));
   el.btnRenameB.addEventListener("click", () => openRenameModal("paneB"));
   el.btnDeleteB.addEventListener("click", () => openDeletePlaylistModal("paneB"));
 

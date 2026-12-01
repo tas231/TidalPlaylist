@@ -233,6 +233,12 @@ class TidalClient:
         else:
             duration_str = f"{mins} min"
 
+        share_url = (
+            getattr(pl, "listen_url", None)
+            or getattr(pl, "share_url", None)
+            or f"https://listen.tidal.com/playlist/{pl.id}"
+        )
+
         return {
             "id": pl.id,
             "name": pl.name,
@@ -242,7 +248,8 @@ class TidalClient:
             "duration_formatted": duration_str,
             "image": image_url,
             "is_user_playlist": is_user,
-            "public": getattr(pl, "public", False),
+            "public": bool(getattr(pl, "public", False)),
+            "share_url": share_url,
             "last_updated": str(getattr(pl, "last_updated", "") or ""),
             "created": str(getattr(pl, "created", "") or ""),
         }
@@ -341,8 +348,8 @@ class TidalClient:
     # Playlist Management (Create, Rename, Delete)
     # -------------------------------------------------------------------------
 
-    def create_playlist(self, title: str, description: str = "") -> Dict[str, Any]:
-        """Create a new playlist."""
+    def create_playlist(self, title: str, description: str = "", public: bool = False) -> Dict[str, Any]:
+        """Create a new playlist, optionally making it public."""
         if not self.is_logged_in():
             raise TidalAuthError("Not logged in to Tidal")
 
@@ -351,10 +358,22 @@ class TidalClient:
             raise TidalManagerError("Playlist title cannot be empty")
 
         new_pl = self.session.user.create_playlist(title=clean_title, description=description or "")
+        if public and hasattr(new_pl, "set_playlist_public"):
+            ok = new_pl.set_playlist_public()
+            if not ok:
+                raise TidalManagerError(f"Playlist '{clean_title}' created, but failed to make it public")
+            new_pl.public = True
+
         return self._format_playlist(new_pl)
 
-    def rename_playlist(self, playlist_id: str, new_title: str, new_description: Optional[str] = None) -> Dict[str, Any]:
-        """Rename an existing playlist and optionally update its description."""
+    def rename_playlist(
+        self,
+        playlist_id: str,
+        new_title: str,
+        new_description: Optional[str] = None,
+        public: Optional[bool] = None,
+    ) -> Dict[str, Any]:
+        """Rename an existing playlist and optionally update its description and public/private visibility."""
         pl = self.get_playlist_obj(playlist_id)
         clean_title = (new_title or "").strip()
         if not clean_title:
@@ -364,6 +383,25 @@ class TidalClient:
         success = pl.edit(title=clean_title, description=desc)
         if not success:
             raise TidalManagerError(f"Failed to rename playlist {playlist_id}")
+
+        if public is not None and bool(getattr(pl, "public", False)) != bool(public):
+            vis_ok = pl.set_playlist_public() if public else pl.set_playlist_private()
+            if not vis_ok:
+                raise TidalManagerError(f"Failed to update visibility for playlist {playlist_id}")
+
+        updated = self.get_playlist_obj(playlist_id)
+        return self._format_playlist(updated)
+
+    def set_playlist_visibility(self, playlist_id: str, public: bool) -> Dict[str, Any]:
+        """Set a TIDAL user playlist to public or private."""
+        pl = self.get_playlist_obj(playlist_id)
+        if not hasattr(pl, "set_playlist_public") or not hasattr(pl, "set_playlist_private"):
+            raise TidalManagerError("Only personal user playlists can change public/private visibility.")
+
+        success = pl.set_playlist_public() if public else pl.set_playlist_private()
+        if not success:
+            state_str = "public" if public else "private"
+            raise TidalManagerError(f"Failed to set playlist {playlist_id} to {state_str}")
 
         updated = self.get_playlist_obj(playlist_id)
         return self._format_playlist(updated)

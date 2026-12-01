@@ -236,6 +236,57 @@ class TestApiEndpoints(unittest.TestCase):
             self.assertTrue(data["success"])
             self.assertEqual(data["imported_tracks_count"], 5)
 
+    def test_playlist_visibility_endpoints(self):
+        with patch.object(client, "is_logged_in", return_value=True), \
+             patch.object(client, "set_playlist_visibility", return_value={
+                 "id": "p1",
+                 "name": "1down1",
+                 "public": True,
+                 "share_url": "https://listen.tidal.com/playlist/p1",
+             }) as mock_vis:
+            res = self.api_client.put(
+                "/api/tidal/playlists/p1/visibility",
+                json={"public": True},
+            )
+            self.assertEqual(res.status_code, 200)
+            data = res.json()
+            self.assertTrue(data["public"])
+            self.assertEqual(data["share_url"], "https://listen.tidal.com/playlist/p1")
+            mock_vis.assert_called_with(playlist_id="p1", public=True)
+
+            # Test legacy route
+            res_legacy = self.api_client.put(
+                "/api/playlists/p1/visibility",
+                json={"public": False},
+            )
+            self.assertEqual(res_legacy.status_code, 200)
+            mock_vis.assert_called_with(playlist_id="p1", public=False)
+
+    def test_create_and_edit_playlist_with_public_flag(self):
+        with patch.object(client, "is_logged_in", return_value=True), \
+             patch.object(client, "create_playlist", return_value={"id": "p-pub", "name": "Public Mix", "public": True}) as mock_create, \
+             patch.object(client, "rename_playlist", return_value={"id": "p-pub", "name": "Renamed Mix", "public": False}) as mock_rename:
+            res_c = self.api_client.post(
+                "/api/tidal/playlists",
+                json={"name": "Public Mix", "description": "Desc", "public": True},
+            )
+            self.assertEqual(res_c.status_code, 200)
+            self.assertTrue(res_c.json()["public"])
+            mock_create.assert_called_once_with(title="Public Mix", description="Desc", public=True)
+
+            res_r = self.api_client.put(
+                "/api/tidal/playlists/p-pub",
+                json={"name": "Renamed Mix", "description": "New Desc", "public": False},
+            )
+            self.assertEqual(res_r.status_code, 200)
+            self.assertFalse(res_r.json()["public"])
+            mock_rename.assert_called_once_with(
+                playlist_id="p-pub",
+                new_title="Renamed Mix",
+                new_description="New Desc",
+                public=False,
+            )
+
 
 if __name__ == "__main__":
     unittest.main()
