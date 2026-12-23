@@ -20,6 +20,7 @@ Organize playlists side-by-side, transfer songs in both directions (**TIDAL ↔ 
 | 🖥️ **Side-by-Side Dual-Pane UI** | Open any two playlists next to each other (**TIDAL ↔ TIDAL**, **Spotify ↔ Spotify**, or **TIDAL ↔ Spotify**) to compare, drag & drop, copy, or move songs. |
 | 🔄 **Bi-Directional Transfers** | Move or copy playlists between **TIDAL and Spotify** using exact international **ISRC** matching (with smart *Title + Artist* fallback and a detailed transfer report). |
 | 💾 **Export, Backup & Flexible Import** | **Export** playlists to **CSV** (Excel/DJ tools), **JSON** (full backup), or **M3U8** (VLC/media players). **Import** backups or simple `Title, Artist` spreadsheets into a new or existing playlist. |
+| 🤖 **AI-Generated Playlists** | Ask **any AI** (Gemini, ChatGPT, Claude) to curate a playlist of your liking as a simple `Title,Artist` CSV — paste or upload it to create a playable playlist in seconds! |
 | 🔍 **Smart Duplicate Cleaner** | Finds duplicate tracks and different releases of the same song — with interactive checkboxes so **you** decide which version (or original) to keep or remove. |
 | ⚡ **Auto-Split (> 99 Tracks)** | Splits oversized playlists into clean 99-track parts (`Playlist 1`, `Playlist 2`, …) for car infotainment systems, CarPlay, and HiFi streamers with 100-track limits. |
 | 📂 **Remove Locally Owned Songs** | Scans your local music folder (`.flac`, `.mp3`, `.m4a`, `.wav`) and removes songs from your streaming playlist that you already own on disk. |
@@ -226,6 +227,30 @@ When importing playlists from spreadsheets, text files, or other music services,
    #EXTINF:210,Daft Punk - Get Lucky
    music.mp3
    ```
+
+#### 🤖 Bonus Tip: Generate Custom Playlists with Any AI (Gemini, ChatGPT, Claude)
+
+Because the importer only requires **`Title,Artist`** and lets you paste raw text directly (no file saving required!), you can turn **any AI assistant** into your personal DJ:
+
+1. **Ask your favorite AI** using a prompt like this:
+   ```text
+   Create a 25-song playlist for a relaxed Sunday morning jazz & soul brunch
+   (or: 80s synth-pop road trip / 130 BPM running workout / acoustic rainy-day indie).
+   Output ONLY raw CSV text with the header Title,Artist and wrap any titles containing commas in quotes.
+   ```
+2. **Copy the AI's CSV output**, for example:
+   ```csv
+   Title,Artist
+   Sunday Morning,Maroon 5
+   Come Away With Me,Norah Jones
+   Lovely Day,Bill Withers
+   Put Your Records On,Corinne Bailey Rae
+   Easy,Commodores
+   ```
+3. **Import in 1 Click**:
+   - In the Playlist Manager top bar, click **`📥 Import`**.
+   - Keep destination set to **`✨ Create as a new playlist`** and enter a name (e.g., *Sunday Soul Brunch*).
+   - Paste the copied CSV directly into the **`OR PASTE RAW CONTENT`** box (or upload it as a `.csv` file) and click **`Start Import`** — every song is automatically matched in the catalog and added to your new playlist!
 
 ---
 
