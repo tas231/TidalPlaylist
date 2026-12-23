@@ -7,72 +7,64 @@
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.110+-009688.svg?logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com)
 [![Platform: macOS | Linux | Windows](https://img.shields.io/badge/platform-macOS%20%7C%20Linux%20%7C%20Windows-lightgrey.svg)](https://github.com/tas231/TidalPlaylist)
 
-A powerful, modern music playlist management application featuring a dual-pane **Web UI** and a comprehensive **CLI** for **TIDAL** and **Spotify**.
+**Your all-in-one, free desktop control center for TIDAL and Spotify playlists — with a sleek Dual-Pane Web UI and full Command-Line Interface (CLI).**
 
-Manage in-platform playlists or transfer tracks across platforms in both directions (**TIDAL ↔ Spotify**) with smart ISRC track matching and zero build-step requirements!
+Organize playlists side-by-side, transfer songs in both directions (**TIDAL ↔ Spotify**) with exact **ISRC track matching**, **export & back up** your library to **CSV, JSON, or M3U8**, and **import** any tracklist or spreadsheet (even with just *Title & Artist*). Runs 100% locally on **Windows, macOS, and Linux** — no subscriptions, no track limits, and ready to launch as a standalone app without installing Python.
 
 ---
 
-## ✨ Features
+## 🎯 What You Get at a Glance
 
-- 🔄 **Dual-Platform & Cross-Platform Transfers (TIDAL & Spotify)**:
-  - Independently toggle either **Panel A** or **Panel B** between **🎵 TIDAL** and **🟢 Spotify**.
-  - **In-Platform transfers**: TIDAL ↔ TIDAL, Spotify ↔ Spotify.
-  - **Cross-Platform transfers**: Transfer songs seamlessly from **TIDAL → Spotify** or **Spotify → TIDAL**!
-  - Supports both **Copy** (keep in source) and **Move** (remove from source after copying).
-  - **Smart ISRC Track Matching**: Automatically queries target catalogs by international standard ISRC (International Standard Recording Code) for 100% exact track matches, with intelligent fallback to normalized Title + Artist search.
-  - **Detailed Transfer Report**: Displays a clear summary dialog showing successfully transferred tracks and any tracks not found in the destination service.
+| Capability | What It Does for You |
+|---|---|
+| 🖥️ **Side-by-Side Dual-Pane UI** | Open any two playlists next to each other (**TIDAL ↔ TIDAL**, **Spotify ↔ Spotify**, or **TIDAL ↔ Spotify**) to compare, drag & drop, copy, or move songs. |
+| 🔄 **Bi-Directional Transfers** | Move or copy playlists between **TIDAL and Spotify** using exact international **ISRC** matching (with smart *Title + Artist* fallback and a detailed transfer report). |
+| 💾 **Export, Backup & Flexible Import** | **Export** playlists to **CSV** (Excel/DJ tools), **JSON** (full backup), or **M3U8** (VLC/media players). **Import** backups or simple `Title, Artist` spreadsheets into a new or existing playlist. |
+| 🔍 **Smart Duplicate Cleaner** | Finds duplicate tracks and different releases of the same song — with interactive checkboxes so **you** decide which version (or original) to keep or remove. |
+| ⚡ **Auto-Split (> 99 Tracks)** | Splits oversized playlists into clean 99-track parts (`Playlist 1`, `Playlist 2`, …) for car infotainment systems, CarPlay, and HiFi streamers with 100-track limits. |
+| 📂 **Remove Locally Owned Songs** | Scans your local music folder (`.flac`, `.mp3`, `.m4a`, `.wav`) and removes songs from your streaming playlist that you already own on disk. |
+| 🔐 **100% Local & Private** | Authenticates directly via official OAuth. Your credentials and playlists never pass through third-party servers. |
 
 > [!IMPORTANT]
 > ### ⚠️ SPOTIFY PREMIUM REQUIREMENT (SPOTIFY DEVELOPER POLICY)
 > **SPOTIFY STRICTLY REQUIRES AN ACTIVE SPOTIFY PREMIUM SUBSCRIPTION FOR THE ACCOUNT THAT OWNS THE DEVELOPER APP.**  
 > Spotify Free accounts are blocked server-side by Spotify's Web API with:  
 > `403 Forbidden: Active premium subscription required for the owner of the app`.  
-> *Please ensure your Spotify Developer App is created using an account with an active Spotify Premium subscription (Individual, Duo, or Family).*
+> *TIDAL works out-of-the-box with any TIDAL account. If you also want to connect Spotify, please ensure your Spotify Developer App is created using an account with an active Spotify Premium subscription (Individual, Duo, or Family).*
 
-- 🎧 **Read & Manage Playlists**: View personal playlists side-by-side, inspect tracklists, high-res album covers, explicit badges, track durations, and total running times.
-- ➕ **Create & Rename**: Add new playlists with descriptions on TIDAL or Spotify, or rename existing ones in-place.
-- 📋 **Copy & Move Tracks**: Copy or move selected tracks between playlists with multi-selection.
-- 🖱️ **Drag & Drop (Cross-Panel & In-Playlist)**:
-  - **In-Playlist Reordering**: Reorder songs directly within any playlist by grabbing the grip handle (`⋮⋮`) and dragging them up or down. A cyan indicator line shows the exact drop location, and the new sequence is instantly synced to the cloud!
-  - **Cross-Panel Transfers**: Drag tracks directly from Panel A to Panel B (or vice versa)—even between TIDAL and Spotify—to copy them, or hold <kbd>Alt</kbd> / <kbd>Shift</kbd> to move them.
-- ⚡ **Auto-Split Playlists (> 99 Tracks)**:
-  - Automatically splits any playlist with > 99 tracks into chunks of max 99 tracks (ideal for car head-units and audio gear with 99-track limits).
-  - Automatically names them with numerical suffixes: `[Name] 1`, `[Name] 2`, `[Name] 3`...
-  - Moves excess tracks seamlessly into the new suffix playlists.
-- 🔍 **Duplicate Finder & 1-Click Cleaner**:
-  - Scans for duplicate tracks by exact Media ID and normalized Title + Artist matching.
-  - Groups duplicate copies and provides a 1-click **Clean Duplicates** action (safely retaining the earliest added copy).
+---
+
+## ✨ Detailed Features
+
+- 🔄 **Dual-Platform & Cross-Platform Transfers (TIDAL & Spotify)**:
+  - Independently switch **Panel A** and **Panel B** between **🎵 TIDAL** and **🟢 Spotify**.
+  - **Same-service & cross-service**: Copy or move tracks within TIDAL, within Spotify, or directly between **TIDAL ↔ Spotify**.
+  - **Smart ISRC Track Matching**: Matches tracks via their 12-character ISRC (International Standard Recording Code) for 100% release accuracy, automatically falling back to normalized *Title + Artist* search when needed.
+  - **Detailed Transfer Report**: Shows a clear summary of transferred songs and lists any tracks unavailable on the target streaming service.
+- 💾 **Backup, Export & Smart Playlist Import**:
+  - **1-Click Export**: Download any playlist as **CSV** (ideal for Excel, Numbers, or DJ software), **JSON** (complete metadata backup), or **M3U8** (for VLC and media players).
+  - **Flexible Import Destinations**: Import files into a **brand-new playlist**, or **append** tracks directly into the open playlist in **Panel A** or **Panel B**.
+  - **Forgiving CSV / Text Import**: You don't need internal track IDs — a simple table with **Title & Artist** (English or German headers like `Titel;Interpret`), an **ISRC** column, or a plain `Artist - Title` text list is automatically matched against the TIDAL catalog!
+- 🖱️ **Intuitive Drag & Drop & Track Management**:
+  - **Side-by-Side Inspection**: Browse tracklists with album artwork, explicit badges, track lengths, total playlist duration, and instant text filtering.
+  - **In-Playlist Reordering**: Grab any song by its grip handle (`⋮⋮`) to drag it up or down and save the new sequence directly to the cloud.
+  - **Cross-Panel Drag & Drop**: Drag selected songs from Panel A into Panel B (or vice versa) to copy them — or hold <kbd>Alt</kbd> / <kbd>Shift</kbd> while dragging to move them.
+  - **Public / Private & Sharing**: Toggle any personal playlist between `🔒 Private` and `🌐 Public` in one click, and copy direct share links via `🔗`.
+- 🔍 **Interactive Duplicate Finder & Version Selector**:
+  - Detects both exact duplicate IDs and duplicate recordings (e.g., standard vs. remastered or deluxe editions) via normalized *Title + Artist* matching.
+  - Interactive checkboxes let you uncheck versions you want to keep, select originals for deletion, or click **"Keep this instead"** to swap versions effortlessly.
 - 📂 **Remove Locally Available Tracks**:
-  - Recursively scans any local music folder (`~/Music`, `~/Downloads`, or custom paths) for audio files (`.mp3`, `.flac`, `.m4a`, `.wav`, etc.).
-  - Accurately matches tracks against your streaming playlist via ISRC tags, normalized Title + Artist, and directory structure.
-  - Interactive preview dialog with checkboxes allowing you to review matched local files and remove them from your streaming playlist in one click so only tracks not yet in your local library remain!
-- 💾 **Backup & Flexible Export / Import**:
-  - **Export**: Export playlists directly as **JSON** (full metadata), **CSV** (for spreadsheets and DJ tools), or **M3U8** (for media players).
-  - **Import**: Import playlists from JSON, CSV, or M3U files with flexible destinations:
-    - ✨ Create as a brand-new playlist
-    - 📥 Append imported tracks directly into the playlist active in **Panel A**
-    - 📥 Append imported tracks directly into the playlist active in **Panel B**
-  - **Flexible CSV / Text Matching**:
-    - **Mandatory Fields (Muss-Felder)**: Only **Title & Artist** (e.g. `Titel` & `Interpret` or `Title` & `Artist`), an **ISRC** code, or direct **TIDAL IDs** are required!
-    - **Optional Fields (Optionale Felder)**: `Album`, `Duration` (`Dauer`), `Track #`, `Index`, and `Genre` are 100% optional and safely ignored.
-    - **Delimiters & German Excel**: Automatically detects commas (`,`), semicolons (`;`), and tabs (`\t`). Also supports headerless 2-column files and `Artist - Title` text lists with automated catalog search.
-- 🔀 **Playlist Merge & Cloud Shuffle**:
-  - **Merge**: Combine multiple playlists into a unified master playlist (with optional automatic deduplication).
-  - **Cloud Shuffle**: Randomize track ordering permanently in the cloud.
-- 📊 **Sorting & Ordering**:
-  - Sort tracks on-the-fly by Title, Artist, Album, or Duration in ascending or descending order.
-  - One-click **"Save Order"** button to permanently commit the sorted order to the cloud.
-- 🎧 **Audio Preview Player**:
-  - 30-second audio preview button directly on every track's artwork thumbnail.
-  - Sticky bottom preview player bar with scrubber, duration counter, and a 1-click direct link to web players.
-- 🔎 **Integrated Catalog Search**:
-  - Global catalog search (<kbd>Cmd+K</kbd> / <kbd>Ctrl+K</kbd>) to discover tracks and add them directly to Panel A or Panel B with 1 click.
-- 📖 **In-App Guide & Shortcuts Modal**:
-  - Built-in **Guide** button in the header bar with step-by-step feature walkthroughs and tips.
-- 🔐 **Privacy & Security First**:
-  - Connects using official OAuth authorization.
-  - No passwords or sensitive credentials are ever stored. Session tokens are stored locally and strictly excluded from git tracking.
+  - Pick any local music folder via the native OS folder dialog (`📁 Browse...`) to recursively scan `.mp3`, `.flac`, `.m4a`, `.wav`, and more.
+  - Matches local files against your streaming playlist by ISRC tags, ID3/FLAC metadata, and filenames, letting you review and remove already-owned songs in one click.
+- ⚡ **Auto-Split Large Playlists (> 99 Tracks)**:
+  - Automatically divides playlists exceeding 99 songs into numbered 99-track parts (`[Name] 1`, `[Name] 2`, `[Name] 3`, …) while preserving track order.
+- 🔀 **Merge, Cloud Shuffle & Custom Sorting**:
+  - **Merge**: Combine multiple playlists into one master collection (with optional automatic deduplication).
+  - **Sort & Save Order**: Sort playlists by *Title*, *Artist*, *Album*, or *Duration* (ascending/descending) and click **Save Order** to make it permanent in the cloud.
+  - **Cloud Shuffle**: Permanently randomize a playlist's track order in one click.
+- 🎧 **Built-In Audio Preview & Global Catalog Search**:
+  - Click any track's cover art for an instant **30-second audio preview** in the bottom player bar.
+  - Press <kbd>Cmd+K</kbd> / <kbd>Ctrl+K</kbd> anywhere to search the catalog and add songs straight to Panel A or Panel B.
 
 ---
 
@@ -174,9 +166,9 @@ pip install --upgrade --no-cache-dir tidal-playlist-manager
 | **In-Playlist Reordering (Drag & Drop)** | Grab any song by the grip handle (`⋮⋮`) on the left and drag it up or down. A cyan indicator line shows the drop position. The new order is saved directly to your cloud playlist. |
 | **Copy / Move Tracks** | Select tracks using checkboxes and click `Copy →` or `Move →`, or drag & drop songs directly between panels (hold <kbd>Alt</kbd> or <kbd>Shift</kbd> to move). |
 | **Sort & Save Order** | Select a sort criteria like `Title (A-Z)` in the panel header. Click `Save Order` to commit this order permanently to your cloud playlist. |
-| **Clean Duplicates** | Click `Duplicates` in the playlist header. Inspect grouped duplicate copies and click `Clean Duplicates` to remove redundant tracks safely. |
-| **Remove Locally Available** | Click `📂 Remove Local` in the playlist header. Enter or select a folder path (e.g. `~/Music`), scan for matching audio files, and remove tracks you already have locally. |
-| **Backup & Export** | Click `Export`, select JSON, CSV, or M3U, and download your playlist backup. |
+| **Clean Duplicates** | Click `🔍 Duplicates` in the playlist header. Review grouped duplicate copies, use checkboxes (or `Keep this instead`) to choose which version/original to keep, and remove selected duplicates in 1 click. |
+| **Remove Locally Available** | Click `📂 Remove Local` in the playlist header. Click `📁 Browse...` (or enter a folder like `~/Music`), scan for matching local audio files, and remove songs you already own on disk. |
+| **Backup & Export** | Click `💾 Export`, choose **CSV** (Excel), **JSON** (full metadata), or **M3U8** (media players), and download your playlist backup. |
 | **Import** | Click `Import` in the top bar to create a playlist or append to Panel A/B. **Mandatory fields**: Only `Title` & `Artist` (or `Titel` & `Interpret` / `ISRC` / `TIDAL-ID`) are required; all other columns (Album, Duration, etc.) are optional. Supports CSV, TSV, JSON, and M3U. |
 | **Split Large Playlists** | Click `⚡ Split (>99)` to divide playlists with > 99 tracks into clean 99-track chunks (`... 1`, `... 2`). |
 | **Catalog Search & Preview** | Press `Cmd+K` to search millions of tracks. Click any track cover artwork for an instant 30-second audio preview. |
