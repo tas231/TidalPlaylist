@@ -1872,6 +1872,50 @@ body {
   border: 1px solid rgba(29, 185, 84, 0.3);
 }
 
+/* Plex Media Server Theme Accents */
+.plex-badge {
+  border-color: rgba(229, 160, 13, 0.35) !important;
+}
+
+.plex-dot {
+  background-color: #e5a00d !important;
+  box-shadow: 0 0 6px #e5a00d !important;
+}
+
+.plex-tag {
+  background: rgba(229, 160, 13, 0.18) !important;
+  color: #f5b82e !important;
+  cursor: pointer;
+}
+
+.btn-plex {
+  background: #e5a00d !important;
+  color: #111318 !important;
+  border: 1px solid #f5b82e !important;
+  font-weight: 700;
+}
+
+.btn-plex:hover {
+  background: #f5b82e !important;
+  box-shadow: 0 0 12px rgba(229, 160, 13, 0.45);
+}
+
+.badge-plex {
+  background: rgba(229, 160, 13, 0.16);
+  color: #f5b82e;
+  border: 1px solid rgba(229, 160, 13, 0.35);
+}
+
+.plex-guide-box {
+  background: rgba(229, 160, 13, 0.08);
+  border: 1px solid rgba(229, 160, 13, 0.28);
+  border-radius: var(--radius-md);
+  padding: 14px 16px;
+  margin-bottom: 16px;
+  font-size: 0.85rem;
+  line-height: 1.5;
+}
+
 /* Platform Tabs Switcher (Panel A & B) */
 .platform-tabs {
   display: flex;
@@ -1918,8 +1962,17 @@ body {
   border-color: rgba(29, 185, 84, 0.35);
 }
 
+.platform-tab.active[data-platform="plex"] {
+  color: #f5b82e;
+  border-color: rgba(229, 160, 13, 0.4);
+}
+
 .spotify-icon {
   color: #1DB954;
+}
+
+.plex-icon {
+  color: #e5a00d;
 }
 
 /* Spotify Setup Box */

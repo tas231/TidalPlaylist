@@ -10,6 +10,18 @@ const state = {
     user: null,
     pendingPaneSwitch: null,
   },
+  plex: {
+    authenticated: false,
+    serverName: null,
+    serverUrl: null,
+    machineId: null,
+    musicSectionId: null,
+    musicSections: [],
+    servers: [],
+    user: null,
+    pendingPaneSwitch: null,
+    pinPollInterval: null,
+  },
   playlists: [],
   paneA: {
     platform: "tidal",
@@ -74,6 +86,25 @@ const el = {
   spotifyClientSecret: document.getElementById("spotify-client-secret"),
   spotifyRedirectUriDisplay: document.getElementById("spotify-redirect-uri-display"),
   btnSaveSpotifyConfig: document.getElementById("btn-save-spotify-config"),
+
+  // Plex Elements
+  plexBadge: document.getElementById("plex-badge"),
+  btnPlexSettings: document.getElementById("btn-plex-settings"),
+  plexServerName: document.getElementById("plex-server-name"),
+  btnPlexLogout: document.getElementById("btn-plex-logout"),
+  btnPlexConnect: document.getElementById("btn-plex-connect"),
+  modalPlexConfig: document.getElementById("modal-plex-config"),
+  plexConnectedBox: document.getElementById("plex-connected-box"),
+  plexConnectedSummary: document.getElementById("plex-connected-summary"),
+  plexServerSwitcherWrap: document.getElementById("plex-server-switcher-wrap"),
+  plexServerSelect: document.getElementById("plex-server-select"),
+  plexSectionSwitcherWrap: document.getElementById("plex-section-switcher-wrap"),
+  plexSectionSelect: document.getElementById("plex-section-select"),
+  btnPlexOauth: document.getElementById("btn-plex-oauth"),
+  plexPinPending: document.getElementById("plex-pin-pending"),
+  plexServerUrl: document.getElementById("plex-server-url"),
+  plexToken: document.getElementById("plex-token"),
+  btnSavePlexManual: document.getElementById("btn-save-plex-manual"),
 
   // Transfer Report
   modalTransferReport: document.getElementById("modal-transfer-report"),
@@ -210,11 +241,13 @@ const el = {
 
   modalExport: document.getElementById("modal-export"),
   exportPlId: document.getElementById("export-pl-id"),
+  exportPlPlatform: document.getElementById("export-pl-platform"),
   exportPlName: document.getElementById("export-pl-name"),
   btnSubmitExport: document.getElementById("btn-submit-export"),
 
   modalImport: document.getElementById("modal-import"),
   importDestination: document.getElementById("import-destination"),
+  importPlatform: document.getElementById("import-platform"),
   optImportPaneA: document.getElementById("opt-import-pane-a"),
   optImportPaneB: document.getElementById("opt-import-pane-b"),
   importTitleGroup: document.getElementById("import-title-group"),
@@ -247,6 +280,7 @@ const el = {
 
   modalSplit: document.getElementById("modal-split"),
   splitPlId: document.getElementById("split-pl-id"),
+  splitPlPlatform: document.getElementById("split-pl-platform"),
   splitTargetName: document.getElementById("split-target-name"),
   splitCurrentCount: document.getElementById("split-current-count"),
   splitProjectedParts: document.getElementById("split-projected-parts"),
@@ -360,6 +394,7 @@ function setAuthenticated(user) {
   el.userCountry.textContent = user.country_code || "US";
 
   checkSpotifyStatus();
+  checkPlexStatus();
 
   clearInterval(state.pollInterval);
   clearInterval(state.countdownInterval);
@@ -374,6 +409,8 @@ function setUnauthenticated() {
   el.userBadge.classList.add("hidden");
   el.spotifyBadge.classList.add("hidden");
   el.btnSpotifyConnect.classList.add("hidden");
+  if (el.plexBadge) el.plexBadge.classList.add("hidden");
+  if (el.btnPlexConnect) el.btnPlexConnect.classList.add("hidden");
   el.btnOpenSearch.classList.add("hidden");
   el.btnMergePlaylists.classList.add("hidden");
   el.btnImportPlaylist.classList.add("hidden");
@@ -550,6 +587,242 @@ async function logoutSpotify() {
   }
 }
 
+// ============================================================================
+// Plex Media Server / Plexamp Integration & Auth
+// ============================================================================
+
+async function checkPlexStatus() {
+  try {
+    const res = await api("/api/plex/status");
+    state.plex.authenticated = Boolean(res.authenticated);
+    state.plex.serverName = res.server_name || null;
+    state.plex.serverUrl = res.server_url || null;
+    state.plex.machineId = res.machine_id || null;
+    state.plex.musicSectionId = res.music_section_id || "";
+    state.plex.musicSections = res.music_sections || [];
+    state.plex.servers = res.servers || [];
+    state.plex.user = res.user || null;
+
+    if (el.plexServerUrl && res.server_url && !el.plexServerUrl.value) {
+      el.plexServerUrl.value = res.server_url;
+    }
+
+    if (res.authenticated) {
+      if (el.plexBadge) el.plexBadge.classList.remove("hidden");
+      const label = res.server_name || res.user?.username || "Plex Server";
+      if (el.plexServerName) {
+        el.plexServerName.textContent = label;
+        el.plexServerName.title = `${label} (${res.server_url || ""})`;
+      }
+      if (el.btnPlexConnect) el.btnPlexConnect.classList.add("hidden");
+    } else {
+      if (el.plexBadge) el.plexBadge.classList.add("hidden");
+      if (el.btnPlexConnect) el.btnPlexConnect.classList.remove("hidden");
+    }
+
+    renderPlexModalState();
+    return res;
+  } catch (err) {
+    console.error("Failed to check Plex status:", err);
+    return null;
+  }
+}
+
+function renderPlexModalState() {
+  if (!el.plexConnectedBox) return;
+
+  if (state.plex.authenticated) {
+    el.plexConnectedBox.classList.remove("hidden");
+    if (el.plexConnectedSummary) {
+      el.plexConnectedSummary.textContent = `${state.plex.serverName || "Plex Server"} (${state.plex.serverUrl || ""})`;
+    }
+
+    // Discovered server switcher
+    if (el.plexServerSwitcherWrap && el.plexServerSelect) {
+      if (state.plex.servers && state.plex.servers.length > 1) {
+        el.plexServerSwitcherWrap.classList.remove("hidden");
+        el.plexServerSelect.innerHTML = "";
+        state.plex.servers.forEach((srv) => {
+          const opt = document.createElement("option");
+          opt.value = srv.machine_id;
+          opt.textContent = srv.name;
+          if (srv.active) opt.selected = true;
+          el.plexServerSelect.appendChild(opt);
+        });
+      } else {
+        el.plexServerSwitcherWrap.classList.add("hidden");
+      }
+    }
+
+    // Music library section selector
+    if (el.plexSectionSelect) {
+      el.plexSectionSelect.innerHTML = '<option value="">All Music Libraries</option>';
+      (state.plex.musicSections || []).forEach((sec) => {
+        const opt = document.createElement("option");
+        opt.value = sec.id;
+        opt.textContent = `🎵 ${sec.title}`;
+        if (String(sec.id) === String(state.plex.musicSectionId || "")) {
+          opt.selected = true;
+        }
+        el.plexSectionSelect.appendChild(opt);
+      });
+    }
+  } else {
+    el.plexConnectedBox.classList.add("hidden");
+  }
+}
+
+function openPlexConfigModal(forPane = null) {
+  if (forPane) {
+    state.plex.pendingPaneSwitch = forPane;
+  }
+  if (el.plexPinPending) el.plexPinPending.classList.add("hidden");
+  renderPlexModalState();
+  el.modalPlexConfig.classList.remove("hidden");
+}
+
+async function startPlexOauthLogin() {
+  try {
+    if (el.btnPlexOauth) el.btnPlexOauth.disabled = true;
+    const pinRes = await api("/api/plex/auth/pin", { method: "POST" });
+
+    const width = 560;
+    const height = 720;
+    const left = window.screen.width / 2 - width / 2;
+    const top = window.screen.height / 2 - height / 2;
+    window.open(
+      pinRes.auth_url,
+      "PlexAuthorization",
+      `width=${width},height=${height},top=${top},left=${left}`
+    );
+
+    if (el.plexPinPending) el.plexPinPending.classList.remove("hidden");
+    showToast("Approve Plex sign-in in the browser window...", "info", 4000);
+
+    clearInterval(state.plex.pinPollInterval);
+    let attempts = 0;
+    state.plex.pinPollInterval = setInterval(async () => {
+      attempts++;
+      if (attempts > 120) {
+        clearInterval(state.plex.pinPollInterval);
+        if (el.plexPinPending) el.plexPinPending.classList.add("hidden");
+        if (el.btnPlexOauth) el.btnPlexOauth.disabled = false;
+        showToast("Plex login timed out. Please try again or use URL + Token.", "error");
+        return;
+      }
+
+      try {
+        const poll = await api(`/api/plex/auth/poll?pin_id=${pinRes.pin_id}`);
+        if (poll.authenticated) {
+          clearInterval(state.plex.pinPollInterval);
+          if (el.plexPinPending) el.plexPinPending.classList.add("hidden");
+          if (el.btnPlexOauth) el.btnPlexOauth.disabled = false;
+          showToast(`🟠 Connected to Plex Server '${poll.server_name}'!`, "success");
+          await checkPlexStatus();
+          closeModal(el.modalPlexConfig);
+
+          if (state.plex.pendingPaneSwitch) {
+            const targetPane = state.plex.pendingPaneSwitch;
+            state.plex.pendingPaneSwitch = null;
+            await handlePlatformSwitch(targetPane, "plex");
+          }
+        } else if (poll.status === "no_servers" || poll.status === "unreachable") {
+          clearInterval(state.plex.pinPollInterval);
+          if (el.plexPinPending) el.plexPinPending.classList.add("hidden");
+          if (el.btnPlexOauth) el.btnPlexOauth.disabled = false;
+          showToast(poll.message || "Could not reach Plex server automatically. Use Direct URL & Token below.", "warning", 7000);
+        }
+      } catch (e) {
+        // Keep polling while pending
+      }
+    }, 2500);
+  } catch (err) {
+    if (el.btnPlexOauth) el.btnPlexOauth.disabled = false;
+    showToast(`Plex sign-in failed: ${err.message}`, "error");
+  }
+}
+
+async function submitPlexManualConnect() {
+  const serverUrl = el.plexServerUrl ? el.plexServerUrl.value.trim() : "";
+  const token = el.plexToken ? el.plexToken.value.trim() : "";
+
+  if (!serverUrl || !token) {
+    showToast("Please enter both Plex Server URL and X-Plex-Token", "error");
+    return;
+  }
+
+  try {
+    if (el.btnSavePlexManual) el.btnSavePlexManual.disabled = true;
+    const res = await api("/api/plex/connect", {
+      method: "POST",
+      body: JSON.stringify({ server_url: serverUrl, token: token }),
+    });
+
+    clearInterval(state.plex.pinPollInterval);
+    if (el.plexToken) el.plexToken.value = "";
+    showToast(`🟠 Connected to Plex Server '${res.server_name}'!`, "success");
+    await checkPlexStatus();
+    closeModal(el.modalPlexConfig);
+
+    if (state.plex.pendingPaneSwitch) {
+      const targetPane = state.plex.pendingPaneSwitch;
+      state.plex.pendingPaneSwitch = null;
+      await handlePlatformSwitch(targetPane, "plex");
+    }
+  } catch (err) {
+    showToast(`Plex connection failed: ${err.message}`, "error");
+  } finally {
+    if (el.btnSavePlexManual) el.btnSavePlexManual.disabled = false;
+  }
+}
+
+async function handlePlexServerChange(machineId) {
+  if (!machineId) return;
+  try {
+    const res = await api("/api/plex/select-server", {
+      method: "POST",
+      body: JSON.stringify({ machine_id: machineId }),
+    });
+    showToast(`Switched to Plex Server '${res.server_name}'`, "success");
+    await checkPlexStatus();
+    if (state.paneA.platform === "plex") await loadPanePlaylists("paneA");
+    if (state.paneB.platform === "plex") await loadPanePlaylists("paneB");
+  } catch (err) {
+    showToast(`Could not switch Plex server: ${err.message}`, "error");
+  }
+}
+
+async function handlePlexSectionChange(sectionId) {
+  try {
+    await api("/api/plex/music-section", {
+      method: "POST",
+      body: JSON.stringify({ section_id: sectionId || null }),
+    });
+    state.plex.musicSectionId = sectionId || "";
+    showToast("Updated active Plex music library for track matching!", "success", 2500);
+  } catch (err) {
+    showToast(`Failed to update Plex library: ${err.message}`, "error");
+  }
+}
+
+async function logoutPlex() {
+  try {
+    clearInterval(state.plex.pinPollInterval);
+    await api("/api/plex/logout", { method: "POST" });
+    showToast("Disconnected from Plex Media Server", "info");
+    await checkPlexStatus();
+
+    if (state.paneA.platform === "plex") {
+      await handlePlatformSwitch("paneA", "tidal");
+    }
+    if (state.paneB.platform === "plex") {
+      await handlePlatformSwitch("paneB", "tidal");
+    }
+  } catch (err) {
+    showToast(`Plex logout failed: ${err.message}`, "error");
+  }
+}
+
 async function handlePlatformSwitch(paneKey, newPlatform) {
   const pState = state[paneKey];
   if (pState.platform === newPlatform) return;
@@ -558,6 +831,12 @@ async function handlePlatformSwitch(paneKey, newPlatform) {
     const status = await checkSpotifyStatus();
     if (!status || !status.authenticated) {
       openSpotifyConfigModal(paneKey);
+      return;
+    }
+  } else if (newPlatform === "plex") {
+    const status = await checkPlexStatus();
+    if (!status || !status.authenticated) {
+      openPlexConfigModal(paneKey);
       return;
     }
   }
@@ -791,21 +1070,23 @@ function handleSortDirToggle(paneKey) {
 async function handleSaveSortToTidal(paneKey) {
   const pState = state[paneKey];
   if (!pState.playlistId || pState.sortBy === "original") return;
+  const platform = pState.platform || "tidal";
+  const platName = platform.toUpperCase();
 
   openConfirmModal(
-    "Save Order to TIDAL",
-    `Save this sorted order (${pState.sortBy.toUpperCase()}, ${pState.sortAscending ? 'A-Z' : 'Z-A'}) permanently to TIDAL?`,
+    `Save Order to ${platName}`,
+    `Save this sorted order (${pState.sortBy.toUpperCase()}, ${pState.sortAscending ? 'A-Z' : 'Z-A'}) permanently to ${platName}?`,
     async () => {
       try {
-        showToast("Saving sorted playlist order to TIDAL...", "info");
-        await api(`/api/playlists/${pState.playlistId}/sort`, {
+        showToast(`Saving sorted playlist order to ${platName}...`, "info");
+        await api(`/api/${platform}/playlists/${pState.playlistId}/sort`, {
           method: "POST",
           body: JSON.stringify({
             sort_by: pState.sortBy,
             ascending: pState.sortAscending,
           }),
         });
-        showToast("Playlist order saved permanently to TIDAL!", "success");
+        showToast(`Playlist order saved permanently to ${platName}!`, "success");
         // Reset sort to original and reload
         pState.sortBy = "original";
         const isA = paneKey === "paneA";
@@ -914,7 +1195,7 @@ function renderTracksList(paneKey) {
     const thumbWrap = row.querySelector(".thumb-wrap");
     thumbWrap.addEventListener("click", (evt) => {
       evt.stopPropagation();
-      playTrackPreview(t.id);
+      playTrackPreview(t.id, pState.platform, t);
     });
 
     // Drag events
@@ -1714,14 +1995,16 @@ function openExportModal(paneKey) {
     return;
   }
   el.exportPlId.value = pState.playlistId;
+  if (el.exportPlPlatform) el.exportPlPlatform.value = pState.platform || "tidal";
   el.exportPlName.textContent = `'${pState.details.name}'`;
   el.modalExport.classList.remove("hidden");
 }
 
 function submitExportPlaylist() {
   const playlistId = el.exportPlId.value;
+  const platform = el.exportPlPlatform ? (el.exportPlPlatform.value || "tidal") : "tidal";
   const fmt = document.querySelector('input[name="export-fmt"]:checked')?.value || "json";
-  const url = `/api/playlists/${playlistId}/export?format=${fmt}`;
+  const url = `/api/${platform}/playlists/${playlistId}/export?format=${fmt}`;
   window.open(url, "_blank");
   closeModal(el.modalExport);
   showToast(`Downloading ${fmt.toUpperCase()} backup...`, "info");
@@ -1732,11 +2015,14 @@ function openImportModal() {
   el.importFile.value = "";
   el.importText.value = "";
   el.importDestination.value = "new";
+  if (el.importPlatform) {
+    el.importPlatform.value = state.paneA.platform || "tidal";
+  }
   el.importTitleGroup.classList.remove("hidden");
 
   // Configure Panel A option
   if (state.paneA.playlistId && state.paneA.details) {
-    el.optImportPaneA.textContent = `📥 Append to Panel A: ${state.paneA.details.name}`;
+    el.optImportPaneA.textContent = `📥 Append to Panel A (${state.paneA.platform.toUpperCase()}): ${state.paneA.details.name}`;
     el.optImportPaneA.disabled = false;
   } else {
     el.optImportPaneA.textContent = "📥 Append to Panel A (No playlist selected)";
@@ -1745,7 +2031,7 @@ function openImportModal() {
 
   // Configure Panel B option
   if (state.paneB.playlistId && state.paneB.details) {
-    el.optImportPaneB.textContent = `📥 Append to Panel B: ${state.paneB.details.name}`;
+    el.optImportPaneB.textContent = `📥 Append to Panel B (${state.paneB.platform.toUpperCase()}): ${state.paneB.details.name}`;
     el.optImportPaneB.disabled = false;
   } else {
     el.optImportPaneB.textContent = "📥 Append to Panel B (No playlist selected)";
@@ -1771,14 +2057,28 @@ async function submitImportPlaylist() {
   }
 
   let targetId = null;
+  let targetPlatform = el.importPlatform ? el.importPlatform.value : "tidal";
   if (dest === "paneA") {
     targetId = state.paneA.playlistId;
+    targetPlatform = state.paneA.platform || "tidal";
   } else if (dest === "paneB") {
     targetId = state.paneB.playlistId;
+    targetPlatform = state.paneB.platform || "tidal";
+  }
+
+  if (targetPlatform === "spotify" && !state.spotify.authenticated) {
+    showToast("Connect Spotify first before importing into Spotify", "error");
+    openSpotifyConfigModal();
+    return;
+  }
+  if (targetPlatform === "plex" && !state.plex.authenticated) {
+    showToast("Connect your Plex server first before importing into Plex", "error");
+    openPlexConfigModal();
+    return;
   }
 
   try {
-    showToast(targetId ? "Appending imported tracks..." : "Creating new imported playlist on TIDAL...", "info");
+    showToast(targetId ? `Appending imported tracks on ${targetPlatform.toUpperCase()}...` : `Importing playlist on ${targetPlatform.toUpperCase()}...`, "info");
     const res = await api("/api/playlists/import", {
       method: "POST",
       body: JSON.stringify({
@@ -1786,15 +2086,16 @@ async function submitImportPlaylist() {
         content: content,
         format_type: "auto",
         target_playlist_id: targetId,
+        platform: targetPlatform,
       }),
     });
 
     let msg = res.mode === "appended"
       ? `Successfully added ${res.imported_tracks_count} tracks to '${res.title}'!`
-      : `Successfully created playlist '${res.title}' with ${res.imported_tracks_count} tracks!`;
+      : `Successfully created ${targetPlatform.toUpperCase()} playlist '${res.title}' with ${res.imported_tracks_count} tracks!`;
 
     if (res.unmatched_count > 0) {
-      msg += ` (${res.unmatched_count} not found in catalog)`;
+      msg += ` (${res.unmatched_count} not found on ${targetPlatform.toUpperCase()})`;
       showToast(msg, "warning", 6000);
     } else {
       showToast(msg, "success", 4000);
@@ -1812,10 +2113,10 @@ async function submitImportPlaylist() {
     } else {
       await loadPlaylists();
 
-      if (!state.paneA.playlistId) {
+      if (state.paneA.platform === targetPlatform && !state.paneA.playlistId) {
         el.selectA.value = res.playlist_id;
         await loadPlaylistDetails("paneA", res.playlist_id);
-      } else {
+      } else if (state.paneB.platform === targetPlatform) {
         el.selectB.value = res.playlist_id;
         await loadPlaylistDetails("paneB", res.playlist_id);
       }
@@ -1892,14 +2193,16 @@ async function handleShufflePlaylist(paneKey) {
     showToast("Select a playlist to shuffle", "error");
     return;
   }
+  const platform = pState.platform || "tidal";
+  const platName = platform.toUpperCase();
 
   openConfirmModal(
     "Shuffle Playlist",
-    `Randomly shuffle the track order of '${pState.details.name}' in TIDAL?`,
+    `Randomly shuffle the track order of '${pState.details.name}' on ${platName}?`,
     async () => {
       try {
-        showToast("Shuffling playlist on TIDAL...", "info");
-        const res = await api(`/api/playlists/${pState.playlistId}/shuffle`, { method: "POST" });
+        showToast(`Shuffling playlist on ${platName}...`, "info");
+        const res = await api(`/api/${platform}/playlists/${pState.playlistId}/shuffle`, { method: "POST" });
         showToast(res.message, "success");
         await loadPlaylistDetails(paneKey, pState.playlistId);
       } catch (err) {
@@ -1913,9 +2216,10 @@ async function handleShufflePlaylist(paneKey) {
 // 5. Audio Preview Player
 // ============================================================================
 
-async function playTrackPreview(trackId) {
+async function playTrackPreview(trackId, platform = "tidal", trackObj = null) {
+  const trackKey = `${platform}:${trackId}`;
   // If already playing this track, toggle pause/play
-  if (state.audioPlayer.activeTrackId === String(trackId)) {
+  if (state.audioPlayer.activeTrackId === trackKey || state.audioPlayer.activeTrackId === String(trackId)) {
     if (state.audioPlayer.isPlaying) {
       el.nativeAudio.pause();
       state.audioPlayer.isPlaying = false;
@@ -1932,7 +2236,20 @@ async function playTrackPreview(trackId) {
 
   try {
     showToast("Loading audio preview...", "info", 1500);
-    const data = await api(`/api/tracks/${trackId}/preview`);
+    let data;
+    if (platform === "spotify") {
+      data = {
+        name: trackObj?.name || "Spotify Track",
+        artist: trackObj?.artist || "",
+        album_image: trackObj?.album_image || "",
+        preview_url: trackObj?.preview_url || null,
+        web_url: `https://open.spotify.com/track/${trackId}`,
+      };
+    } else if (platform === "plex") {
+      data = await api(`/api/plex/tracks/${trackId}/preview`);
+    } else {
+      data = await api(`/api/tracks/${trackId}/preview`);
+    }
 
     state.audioPlayer.activeTrackId = String(trackId);
     el.audioTrackName.textContent = data.name || "Track";
@@ -2175,6 +2492,20 @@ function renderVisibilityBadge(paneKey, isPublic, isUserPlaylist = true) {
   const btnVis = isA ? el.btnVisibilityA : el.btnVisibilityB;
   if (!btnVis) return;
 
+  const pState = state[paneKey];
+  if (pState.platform === "plex") {
+    const isSmart = Boolean(pState.details?.smart);
+    btnVis.classList.remove("badge-public");
+    btnVis.classList.add("badge-private");
+    btnVis.disabled = true;
+    btnVis.style.cursor = "default";
+    btnVis.textContent = isSmart ? "⚡ Smart" : "🏠 Local Plex";
+    btnVis.title = isSmart
+      ? "Plex Smart Playlist (rule-based on your Plex Media Server)"
+      : "Local playlist hosted on your private Plex Media Server";
+    return;
+  }
+
   btnVis.classList.toggle("badge-public", Boolean(isPublic));
   btnVis.classList.toggle("badge-private", !isPublic);
   btnVis.textContent = isPublic ? "🌐 Public" : "🔒 Private";
@@ -2280,6 +2611,11 @@ async function submitCreatePlaylist() {
   if (platform === "spotify" && !state.spotify.authenticated) {
     showToast("Please connect Spotify first before creating a Spotify playlist", "error");
     openSpotifyConfigModal();
+    return;
+  }
+  if (platform === "plex" && !state.plex.authenticated) {
+    showToast("Please connect your Plex Media Server first", "error");
+    openPlexConfigModal();
     return;
   }
 
@@ -2398,6 +2734,7 @@ function openSplitModal(paneKey) {
   const count = pl.num_tracks;
 
   el.splitPlId.value = pl.id;
+  if (el.splitPlPlatform) el.splitPlPlatform.value = pState.platform || "tidal";
   el.splitTargetName.textContent = `'${pl.name}'`;
   el.splitCurrentCount.textContent = count;
 
@@ -2435,13 +2772,14 @@ function openSplitModal(paneKey) {
 
 async function submitAutoSplit() {
   const playlistId = el.splitPlId.value;
+  const platform = el.splitPlPlatform ? (el.splitPlPlatform.value || "tidal") : "tidal";
   const renameOrig = el.splitRenameOrig.checked;
 
   try {
     el.splitInProgress.classList.remove("hidden");
     el.btnSubmitSplit.disabled = true;
 
-    const res = await api(`/api/playlists/${playlistId}/split`, {
+    const res = await api(`/api/${platform}/playlists/${playlistId}/split`, {
       method: "POST",
       body: JSON.stringify({
         max_tracks: 99,
@@ -2706,6 +3044,29 @@ function setupEventListeners() {
   }
   if (el.btnSaveSpotifyConfig) {
     el.btnSaveSpotifyConfig.addEventListener("click", submitSpotifyConfig);
+  }
+
+  // Plex Auth & Connect Listeners
+  if (el.btnPlexConnect) {
+    el.btnPlexConnect.addEventListener("click", () => openPlexConfigModal());
+  }
+  if (el.btnPlexSettings) {
+    el.btnPlexSettings.addEventListener("click", () => openPlexConfigModal());
+  }
+  if (el.btnPlexLogout) {
+    el.btnPlexLogout.addEventListener("click", logoutPlex);
+  }
+  if (el.btnPlexOauth) {
+    el.btnPlexOauth.addEventListener("click", startPlexOauthLogin);
+  }
+  if (el.btnSavePlexManual) {
+    el.btnSavePlexManual.addEventListener("click", submitPlexManualConnect);
+  }
+  if (el.plexServerSelect) {
+    el.plexServerSelect.addEventListener("change", (e) => handlePlexServerChange(e.target.value));
+  }
+  if (el.plexSectionSelect) {
+    el.plexSectionSelect.addEventListener("change", (e) => handlePlexSectionChange(e.target.value));
   }
 
   // Platform Tabs Switcher (TIDAL <-> Spotify)

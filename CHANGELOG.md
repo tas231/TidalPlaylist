@@ -5,6 +5,26 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.7.0] - 2026-12-28
+
+### Added
+- **Plex Media Server / Plexamp Integration (`🟠 Plex` as 3rd Platform)**:
+  - **Dual Connection Options (100% Free, No Developer App Needed)**:
+    - **Option A — 1-Click Plex OAuth PIN Sign-In**: Approve access in the browser (`app.plex.tv/auth`) and automatically discover local and remote Plex Media Servers (including FritzBox/LAN direct IP fallback).
+    - **Option B — Direct Server URL & `X-Plex-Token`**: Connect straight to any local or remote Plex server (e.g. `http://192.168.1.50:32400`) even offline on a home LAN.
+  - **Server & Music Library Switcher**: Switch between multiple discovered Plex servers or target a specific Plex Music Library section for track matching.
+  - **Full Plex Audio Playlist Management**:
+    - Browse all Plex/Plexamp audio playlists (`[ 🎵 TIDAL | 🟢 Spotify | 🟠 Plex ]` tabs in Panel A & Panel B).
+    - Create, rename/edit descriptions, delete, drag & drop reorder (`⋮⋮`), sort & permanently save order, shuffle, auto-split (>99 tracks), selective duplicate cleaner, and remove locally available tracks.
+    - Handles compilation / *Various Artists* albums accurately via `originalTitle`.
+    - Secure local artwork proxy (`/api/plex/thumb`) and direct audio preview streaming (`/api/plex/stream/{track_id}`) without exposing `X-Plex-Token` in browser URLs.
+  - **3-Way Cross-Platform Transfers (`TIDAL ↔ Spotify ↔ Plex`)**:
+    - Transfer Plex playlists to TIDAL or Spotify via catalog matching.
+    - Transfer TIDAL or Spotify playlists into your local Plex Media Server library with strict normalized Title + Artist matching and an unmatched report for tracks missing on disk.
+  - **Multi-Platform Export & Import**:
+    - Export any TIDAL, Spotify, or Plex playlist to **CSV**, **JSON**, or **M3U8**.
+    - Import CSV (including AI-generated `Title,Artist` lists!), JSON, or M3U8 directly into **TIDAL, Plex, or Spotify**.
+
 ## [1.6.0] - 2026-12-01
 
 ### Added

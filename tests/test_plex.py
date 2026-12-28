@@ -1,0 +1,302 @@
+"""Unit and API integration tests for Plex Media Server / Plexamp playlist support."""
+
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import MagicMock, patch
+
+from fastapi.testclient import TestClient
+
+from tidal_manager.plex_client import PlexAuthError, PlexClient, PlexError
+from tidal_manager.server import app, client, plex_client, spotify_client
+
+
+class TestPlexClient(unittest.TestCase):
+    def setUp(self):
+        self.tmp_dir = tempfile.TemporaryDirectory()
+        self.session_file = Path(self.tmp_dir.name) / ".plex_session.json"
+        self.plex = PlexClient(session_file=self.session_file)
+
+    def tearDown(self):
+        self.tmp_dir.cleanup()
+
+    @patch("tidal_manager.plex_client.requests.get")
+    def test_connect_manual_and_persistence(self, mock_get):
+        root_resp = MagicMock(ok=True, status_code=200)
+        root_resp.json.return_value = {
+            "MediaContainer": {
+                "friendlyName": "Home NAS Plex",
+                "machineIdentifier": "mach-12345",
+            }
+        }
+        user_resp = MagicMock(ok=True, status_code=200)
+        user_resp.json.return_value = {"id": 42, "username": "plexfan", "email": "plex@example.com"}
+
+        mock_get.side_effect = [root_resp, user_resp]
+
+        res = self.plex.connect_manual("192.168.1.50", "tok-secret-999")
+        self.assertTrue(res["authenticated"])
+        self.assertEqual(res["server_name"], "Home NAS Plex")
+        self.assertEqual(res["server_url"], "http://192.168.1.50:32400")
+        self.assertEqual(res["machine_id"], "mach-12345")
+        self.assertTrue(self.session_file.exists())
+
+        # Reload into fresh client
+        reloaded = PlexClient(session_file=self.session_file)
+        self.assertTrue(reloaded.is_authenticated())
+        self.assertEqual(reloaded.server_name, "Home NAS Plex")
+        self.assertEqual(reloaded.machine_id, "mach-12345")
+
+    @patch("tidal_manager.plex_client.requests.post")
+    def test_start_pin_login(self, mock_post):
+        pin_resp = MagicMock(ok=True, status_code=201)
+        pin_resp.json.return_value = {"id": 888, "code": "ABCD"}
+        mock_post.return_value = pin_resp
+
+        res = self.plex.start_pin_login()
+        self.assertEqual(res["pin_id"], 888)
+        self.assertEqual(res["code"], "ABCD")
+        self.assertIn("app.plex.tv/auth", res["auth_url"])
+
+    def test_list_and_get_playlist_details(self):
+        self.plex.server_url = "http://127.0.0.1:32400"
+        self.plex.server_token = "tok-1"
+        self.plex.machine_id = "mach-1"
+
+        def fake_request(method, endpoint, **kwargs):
+            resp = MagicMock(ok=True, status_code=200)
+            if endpoint == "/playlists":
+                resp.json.return_value = {
+                    "MediaContainer": {
+                        "Metadata": [
+                            {
+                                "ratingKey": "501",
+                                "title": "FLAC Favorites",
+                                "summary": "Hi-Res local collection",
+                                "leafCount": 2,
+                                "duration": 420000,
+                                "smart": False,
+                                "composite": "/playlists/501/composite/123",
+                            }
+                        ]
+                    }
+                }
+            elif endpoint == "/playlists/501":
+                resp.json.return_value = {
+                    "MediaContainer": {
+                        "Metadata": [
+                            {
+                                "ratingKey": "501",
+                                "title": "FLAC Favorites",
+                                "summary": "Hi-Res local collection",
+                                "leafCount": 2,
+                                "duration": 420000,
+                                "smart": False,
+                            }
+                        ]
+                    }
+                }
+            elif endpoint == "/playlists/501/items":
+                resp.json.return_value = {
+                    "MediaContainer": {
+                        "Metadata": [
+                            {
+                                "ratingKey": "9001",
+                                "playlistItemID": 11,
+                                "title": "Get Lucky",
+                                "originalTitle": "Daft Punk",
+                                "grandparentTitle": "Various Artists",
+                                "parentTitle": "Summer Comp",
+                                "duration": 248000,
+                                "thumb": "/library/metadata/9001/thumb/1",
+                            },
+                            {
+                                "ratingKey": "9002",
+                                "playlistItemID": 12,
+                                "title": "Nightcall",
+                                "grandparentTitle": "Kavinsky",
+                                "parentTitle": "OutRun",
+                                "duration": 258000,
+                            },
+                        ]
+                    }
+                }
+            return resp
+
+        self.plex._request = MagicMock(side_effect=fake_request)
+
+        pls = self.plex.list_playlists()
+        self.assertEqual(len(pls), 1)
+        self.assertEqual(pls[0]["name"], "FLAC Favorites")
+        self.assertEqual(pls[0]["platform"], "plex")
+        self.assertIn("/api/plex/thumb", pls[0]["image"])
+
+        details = self.plex.get_playlist_details("501")
+        self.assertEqual(details["num_tracks"], 2)
+        # Various Artists compilation track should use originalTitle ("Daft Punk")
+        self.assertEqual(details["tracks"][0]["artist"], "Daft Punk")
+        self.assertEqual(details["tracks"][0]["playlist_item_id"], 11)
+        self.assertEqual(details["tracks"][1]["artist"], "Kavinsky")
+
+    def test_search_track_strict_local_matching(self):
+        self.plex.server_url = "http://127.0.0.1:32400"
+        self.plex.server_token = "tok-1"
+        self.plex.machine_id = "mach-1"
+
+        self.plex.search_catalog = MagicMock(return_value=[
+            {"id": "101", "name": "Completely Different Song", "artist": "Other Band", "album": "X", "duration": 200},
+            {"id": "102", "name": "Bohemian Rhapsody (Remastered 2011)", "artist": "Queen", "album": "A Night at the Opera", "duration": 355},
+        ])
+
+        hit = self.plex.search_track(title="Bohemian Rhapsody", artist="Queen")
+        self.assertIsNotNone(hit)
+        self.assertEqual(hit["id"], "102")
+
+        # Non-existent artist should NOT false-match Queen's Bohemian Rhapsody
+        miss = self.plex.search_track(title="Bohemian Rhapsody", artist="Daft Punk")
+        self.assertIsNone(miss)
+
+    def test_add_remove_and_reorder_plex_tracks(self):
+        self.plex.server_url = "http://127.0.0.1:32400"
+        self.plex.server_token = "tok-1"
+        self.plex.machine_id = "mach-xyz"
+
+        self.plex._request = MagicMock(return_value=MagicMock(ok=True, status_code=200))
+        added = self.plex.add_tracks("501", ["plex:track:9001", "9002"])
+        self.assertEqual(added, 2)
+        call_kwargs = self.plex._request.call_args[1]
+        self.assertEqual(
+            call_kwargs["params"]["uri"],
+            "server://mach-xyz/com.plexapp.plugins.library/library/metadata/9001,9002",
+        )
+
+        # Mock get_playlist_details for remove and reorder
+        self.plex.get_playlist_details = MagicMock(return_value={
+            "id": "501",
+            "name": "Mix",
+            "smart": False,
+            "tracks": [
+                {"index": 0, "id": "9001", "playlist_item_id": 71, "name": "A", "artist": "X"},
+                {"index": 1, "id": "9002", "playlist_item_id": 72, "name": "B", "artist": "Y"},
+                {"index": 2, "id": "9003", "playlist_item_id": 73, "name": "C", "artist": "Z"},
+            ],
+        })
+
+        self.plex._request.reset_mock()
+        ok = self.plex.reorder_track("501", 0, 2)
+        self.assertTrue(ok)
+        self.plex._request.assert_called_once_with(
+            "PUT",
+            "/playlists/501/items/71/move",
+            params={"after": 73},
+        )
+
+        self.plex._request.reset_mock()
+        removed = self.plex.remove_tracks_by_indices("501", [1])
+        self.assertEqual(removed, 1)
+        self.plex._request.assert_called_once_with("DELETE", "/playlists/501/items/72")
+
+
+class TestPlexApiAndTransfers(unittest.TestCase):
+    def setUp(self):
+        self.api_client = TestClient(app)
+
+    def test_plex_status_and_playlist_crud_endpoints(self):
+        with patch.object(plex_client, "is_authenticated", return_value=True), \
+             patch.object(plex_client, "list_music_sections", return_value=[{"id": "1", "title": "FLAC Library"}]), \
+             patch.object(plex_client, "list_playlists", return_value=[{"id": "501", "name": "Plex Mix", "platform": "plex"}]):
+            st = self.api_client.get("/api/plex/status")
+            self.assertEqual(st.status_code, 200)
+            self.assertTrue(st.json()["authenticated"])
+            self.assertEqual(len(st.json()["music_sections"]), 1)
+
+            pls = self.api_client.get("/api/plex/playlists")
+            self.assertEqual(pls.status_code, 200)
+            self.assertEqual(pls.json()[0]["name"], "Plex Mix")
+
+    @patch.object(client, "is_logged_in", return_value=True)
+    @patch.object(plex_client, "is_authenticated", return_value=True)
+    def test_universal_transfer_tidal_to_plex_and_plex_to_tidal(self, mock_px_auth, mock_ti_auth):
+        mock_ti_pl = {
+            "id": "ti_1",
+            "name": "TIDAL Mix",
+            "tracks": [
+                {"index": 0, "id": "t1", "name": "Get Lucky", "artist": "Daft Punk", "isrc": "USQX91300108"},
+                {"index": 1, "id": "t2", "name": "Missing Local Song", "artist": "Rare Indie", "isrc": ""},
+            ],
+        }
+        mock_px_pl = {
+            "id": "px_1",
+            "name": "Plex Mix",
+            "tracks": [
+                {"index": 0, "id": "9001", "name": "Nightcall", "artist": "Kavinsky"},
+            ],
+        }
+
+        # 1. TIDAL -> Plex (1 matched in local Plex library, 1 missing)
+        with patch.object(client, "get_playlist_details", return_value=mock_ti_pl), \
+             patch.object(plex_client, "get_playlist_details", return_value=mock_px_pl), \
+             patch.object(plex_client, "search_track", side_effect=[{"id": "9005", "name": "Get Lucky"}, None]), \
+             patch.object(plex_client, "add_tracks", return_value=1) as mock_px_add, \
+             patch.object(client, "remove_tracks_by_indices", return_value=True) as mock_ti_rem:
+            res = self.api_client.post(
+                "/api/transfer/universal",
+                json={
+                    "from_platform": "tidal",
+                    "to_platform": "plex",
+                    "from_playlist_id": "ti_1",
+                    "to_playlist_id": "px_1",
+                    "indices": [0, 1],
+                    "is_move": True,
+                },
+            )
+            self.assertEqual(res.status_code, 200)
+            data = res.json()
+            self.assertTrue(data["success"])
+            self.assertEqual(data["transferred_count"], 1)
+            self.assertEqual(data["unmatched_count"], 1)
+            mock_px_add.assert_called_once_with("px_1", ["9005"])
+            # Only index 0 (which matched on Plex) should be removed on move!
+            mock_ti_rem.assert_called_once_with("ti_1", [0])
+
+        # 2. Plex -> TIDAL
+        with patch.object(plex_client, "get_playlist_details", return_value=mock_px_pl), \
+             patch.object(client, "get_playlist_details", return_value=mock_ti_pl), \
+             patch.object(client, "search_track", return_value={"id": "777888", "name": "Nightcall"}), \
+             patch.object(client, "add_tracks", return_value=1) as mock_ti_add:
+            res2 = self.api_client.post(
+                "/api/transfer/universal",
+                json={
+                    "from_platform": "plex",
+                    "to_platform": "tidal",
+                    "from_playlist_id": "px_1",
+                    "to_playlist_id": "ti_1",
+                    "indices": [0],
+                    "is_move": False,
+                },
+            )
+            self.assertEqual(res2.status_code, 200)
+            self.assertEqual(res2.json()["transferred_count"], 1)
+            mock_ti_add.assert_called_once_with("ti_1", ["777888"])
+
+    @patch.object(plex_client, "is_authenticated", return_value=True)
+    def test_import_csv_into_plex(self, mock_px_auth):
+        with patch.object(plex_client, "search_track", return_value={"id": "9001", "name": "Get Lucky"}), \
+             patch.object(plex_client, "create_playlist", return_value={"id": "px_new", "name": "AI Jazz"}), \
+             patch.object(plex_client, "add_tracks", return_value=1) as mock_add:
+            res = self.api_client.post(
+                "/api/playlists/import",
+                json={
+                    "title": "AI Jazz",
+                    "content": "Title,Artist\nGet Lucky,Daft Punk\n",
+                    "platform": "plex",
+                },
+            )
+            self.assertEqual(res.status_code, 200)
+            self.assertEqual(res.json()["imported_tracks_count"], 1)
+            self.assertEqual(res.json()["platform"], "plex")
+            mock_add.assert_called_once_with("px_new", ["9001"])
+
+
+if __name__ == "__main__":
+    unittest.main()

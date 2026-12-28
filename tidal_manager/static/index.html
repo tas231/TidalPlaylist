@@ -52,6 +52,19 @@
           <svg class="service-icon" viewBox="0 0 24 24" width="13" height="13" fill="currentColor"><path d="M12 2C6.477 2 2 6.477 2 12s4.477 10 10 10 10-4.477 10-10S17.523 2 12 2zm4.586 14.424c-.18.295-.563.387-.857.207-2.348-1.434-5.304-1.758-8.785-.963-.334.076-.667-.13-.743-.464-.076-.334.13-.667.464-.743 3.81-.87 7.075-.505 9.714 1.107.294.18.387.563.207.856zm1.224-2.72c-.226.368-.71.485-1.078.26-2.688-1.652-6.785-2.13-9.965-1.165-.414.126-.856-.11-.982-.524-.126-.414.11-.856.524-.982 3.633-1.102 8.146-.568 11.24 1.333.368.226.485.71.26 1.078zm.106-2.835C14.692 8.95 9.375 8.775 6.297 9.71c-.495.15-1.02-.13-1.17-.625-.15-.495.13-1.02.625-1.17 3.535-1.073 9.404-.866 13.155 1.36.444.263.59.84.327 1.284-.263.444-.84.59-1.284.327z"/></svg>
           <span>Spotify</span>
         </button>
+
+        <!-- Plex Account Badge / Connect Button -->
+        <div id="plex-badge" class="user-badge plex-badge hidden" title="Connected Plex Media Server (click tag for settings)">
+          <span class="status-dot plex-dot"></span>
+          <span id="btn-plex-settings" class="service-tag plex-tag" title="Configure Plex Server &amp; Music Library">Plex ⚙</span>
+          <span id="plex-server-name" class="user-name">Plex Server</span>
+          <button id="btn-plex-logout" class="btn btn-ghost btn-xs" title="Disconnect Plex Server">Disconnect</button>
+        </div>
+
+        <button id="btn-plex-connect" class="btn btn-plex btn-sm hidden" title="Connect your Plex Media Server / Plexamp">
+          <svg class="service-icon" viewBox="0 0 24 24" width="13" height="13" fill="currentColor"><path d="M8.5 4h4.2l5.8 8-5.8 8H8.5l5.8-8-5.8-8z"/></svg>
+          <span>Plex</span>
+        </button>
       </div>
 
       <div class="header-divider"></div>
@@ -156,6 +169,10 @@
                 <button class="platform-tab" data-platform="spotify" data-pane="paneA" title="Use Spotify in Panel A">
                   <svg class="service-icon spotify-icon" viewBox="0 0 24 24" width="12" height="12" fill="currentColor"><path d="M12 2C6.477 2 2 6.477 2 12s4.477 10 10 10 10-4.477 10-10S17.523 2 12 2zm4.586 14.424c-.18.295-.563.387-.857.207-2.348-1.434-5.304-1.758-8.785-.963-.334.076-.667-.13-.743-.464-.076-.334.13-.667.464-.743 3.81-.87 7.075-.505 9.714 1.107.294.18.387.563.207.856zm1.224-2.72c-.226.368-.71.485-1.078.26-2.688-1.652-6.785-2.13-9.965-1.165-.414.126-.856-.11-.982-.524-.126-.414.11-.856.524-.982 3.633-1.102 8.146-.568 11.24 1.333.368.226.485.71.26 1.078zm.106-2.835C14.692 8.95 9.375 8.775 6.297 9.71c-.495.15-1.02-.13-1.17-.625-.15-.495.13-1.02.625-1.17 3.535-1.073 9.404-.866 13.155 1.36.444.263.59.84.327 1.284-.263.444-.84.59-1.284.327z"/></svg>
                   Spotify
+                </button>
+                <button class="platform-tab" data-platform="plex" data-pane="paneA" title="Use Plex Media Server in Panel A">
+                  <svg class="service-icon plex-icon" viewBox="0 0 24 24" width="12" height="12" fill="currentColor"><path d="M8.5 4h4.2l5.8 8-5.8 8H8.5l5.8-8-5.8-8z"/></svg>
+                  Plex
                 </button>
               </div>
 
@@ -301,6 +318,10 @@
                 <button class="platform-tab" data-platform="spotify" data-pane="paneB" title="Use Spotify in Panel B">
                   <svg class="service-icon spotify-icon" viewBox="0 0 24 24" width="12" height="12" fill="currentColor"><path d="M12 2C6.477 2 2 6.477 2 12s4.477 10 10 10 10-4.477 10-10S17.523 2 12 2zm4.586 14.424c-.18.295-.563.387-.857.207-2.348-1.434-5.304-1.758-8.785-.963-.334.076-.667-.13-.743-.464-.076-.334.13-.667.464-.743 3.81-.87 7.075-.505 9.714 1.107.294.18.387.563.207.856zm1.224-2.72c-.226.368-.71.485-1.078.26-2.688-1.652-6.785-2.13-9.965-1.165-.414.126-.856-.11-.982-.524-.126-.414.11-.856.524-.982 3.633-1.102 8.146-.568 11.24 1.333.368.226.485.71.26 1.078zm.106-2.835C14.692 8.95 9.375 8.775 6.297 9.71c-.495.15-1.02-.13-1.17-.625-.15-.495.13-1.02.625-1.17 3.535-1.073 9.404-.866 13.155 1.36.444.263.59.84.327 1.284-.263.444-.84.59-1.284.327z"/></svg>
                   Spotify
+                </button>
+                <button class="platform-tab" data-platform="plex" data-pane="paneB" title="Use Plex Media Server in Panel B">
+                  <svg class="service-icon plex-icon" viewBox="0 0 24 24" width="12" height="12" fill="currentColor"><path d="M8.5 4h4.2l5.8 8-5.8 8H8.5l5.8-8-5.8-8z"/></svg>
+                  Plex
                 </button>
               </div>
 
@@ -569,6 +590,7 @@
       </div>
       <div class="modal-body">
         <input type="hidden" id="export-pl-id">
+        <input type="hidden" id="export-pl-platform" value="tidal">
         <p class="modal-intro">Choose an export format for <strong id="export-pl-name">Playlist</strong>:</p>
         <div class="export-options">
           <label class="radio-card">
@@ -621,6 +643,13 @@
         </select>
 
         <div id="import-title-group">
+          <label class="form-label" for="import-platform">Target Service</label>
+          <select id="import-platform" class="form-input" style="cursor: pointer;">
+            <option value="tidal">🎵 TIDAL</option>
+            <option value="plex">🟠 Plex Media Server</option>
+            <option value="spotify">🟢 Spotify</option>
+          </select>
+
           <label class="form-label" for="import-title">New Playlist Title (Optional)</label>
           <input type="text" id="import-title" class="form-input" placeholder="Defaults to file name or internal title">
         </div>
@@ -676,6 +705,7 @@
         <select id="new-pl-platform" class="form-input">
           <option value="tidal">🎵 TIDAL</option>
           <option value="spotify">🟢 Spotify</option>
+          <option value="plex">🟠 Plex Media Server</option>
         </select>
 
         <label class="form-label" for="new-pl-title">Title *</label>
@@ -736,6 +766,7 @@
       </div>
       <div class="modal-body">
         <input type="hidden" id="split-pl-id">
+        <input type="hidden" id="split-pl-platform" value="tidal">
         <p class="modal-intro">
           Automatically divide <strong id="split-target-name">Playlist</strong> so that each resulting playlist contains at most 99 tracks.
         </p>
@@ -929,6 +960,73 @@
       <div class="modal-footer">
         <button class="btn btn-ghost" data-close="modal-spotify-config">Cancel</button>
         <button id="btn-save-spotify-config" class="btn btn-spotify">Save &amp; Authorize with Spotify</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Plex Media Server Setup & Configuration -->
+  <div id="modal-plex-config" class="modal-overlay hidden">
+    <div class="modal-content modal-wide">
+      <div class="modal-header">
+        <div class="modal-title-with-badge">
+          <h3>🟠 Connect Plex Media Server / Plexamp</h3>
+          <span class="badge badge-plex">100% Free &amp; Local</span>
+        </div>
+        <button class="btn-close-modal" data-close="modal-plex-config">&times;</button>
+      </div>
+      <div class="modal-body">
+        <!-- Connected Server & Library Settings (shown when connected) -->
+        <div id="plex-connected-box" class="plex-guide-box hidden" style="border-color: rgba(16, 185, 129, 0.4); background: rgba(16, 185, 129, 0.08);">
+          <div style="display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap;">
+            <div>
+              <strong style="color: #34d399;">✓ Connected to Plex:</strong>
+              <span id="plex-connected-summary" style="margin-left: 6px;">Server</span>
+            </div>
+          </div>
+
+          <div id="plex-server-switcher-wrap" class="hidden" style="margin-top: 10px;">
+            <label class="form-label" for="plex-server-select">Active Plex Server</label>
+            <select id="plex-server-select" class="form-input"></select>
+          </div>
+
+          <div id="plex-section-switcher-wrap" style="margin-top: 10px;">
+            <label class="form-label" for="plex-section-select">Music Library for Track Matching</label>
+            <select id="plex-section-select" class="form-input">
+              <option value="">All Music Libraries</option>
+            </select>
+          </div>
+        </div>
+
+        <!-- Option A: 1-Click Plex Browser Sign-In -->
+        <div class="plex-guide-box">
+          <p style="margin-bottom: 8px;"><strong>Option A — 1-Click Sign In with Plex (Recommended):</strong></p>
+          <p style="color: var(--text-sub); margin-bottom: 12px;">
+            Approve access in your browser just like Plexamp and automatically detect your Plex Media Server — no developer app needed!
+          </p>
+          <button type="button" id="btn-plex-oauth" class="btn btn-plex">
+            🟠 Sign in with Plex (Browser)
+          </button>
+          <div id="plex-pin-pending" class="poll-status hidden" style="margin-top: 12px; justify-content: flex-start;">
+            <div class="spinner"></div>
+            <span>Waiting for Plex approval &amp; discovering your server...</span>
+          </div>
+        </div>
+
+        <div class="divider-text">OR OPTION B: DIRECT SERVER URL &amp; TOKEN</div>
+
+        <!-- Option B: Direct Local Server URL + X-Plex-Token -->
+        <label class="form-label" for="plex-server-url">Plex Server URL (Local IP or Hostname)</label>
+        <input type="text" id="plex-server-url" class="form-input" placeholder="e.g. http://192.168.1.50:32400 or http://127.0.0.1:32400">
+
+        <label class="form-label" for="plex-token">X-Plex-Token</label>
+        <input type="password" id="plex-token" class="form-input" placeholder="Paste your X-Plex-Token...">
+        <p class="form-hint">
+          Tip: In Plex Web, open any song &rarr; <strong>⋯</strong> &rarr; <strong>Get Info</strong> &rarr; <strong>View XML</strong>; copy <code>X-Plex-Token=...</code> from the end of the browser URL. Stored locally in <code>.plex_session.json</code>.
+        </p>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-ghost" data-close="modal-plex-config">Close</button>
+        <button id="btn-save-plex-manual" class="btn btn-plex">Connect via URL &amp; Token</button>
       </div>
     </div>
   </div>

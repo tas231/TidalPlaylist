@@ -1,4 +1,4 @@
-# TIDAL & Spotify Playlist Manager 🎵🟢
+# TIDAL, Spotify & Plex Playlist Manager 🎵🟢🟠
 
 [![PyPI version](https://img.shields.io/pypi/v/tidal-playlist-manager.svg?color=blue)](https://pypi.org/project/tidal-playlist-manager/)
 [![Release](https://img.shields.io/github/v/release/tas231/TidalPlaylist?color=cyan&label=release)](https://github.com/tas231/TidalPlaylist/releases)
@@ -7,9 +7,9 @@
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.110+-009688.svg?logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com)
 [![Platform: macOS | Linux | Windows](https://img.shields.io/badge/platform-macOS%20%7C%20Linux%20%7C%20Windows-lightgrey.svg)](https://github.com/tas231/TidalPlaylist)
 
-**Your all-in-one, free desktop control center for TIDAL and Spotify playlists — with a sleek Dual-Pane Web UI and full Command-Line Interface (CLI).**
+**Your all-in-one, free desktop control center for TIDAL, Spotify, and Plex / Plexamp playlists — with a sleek Dual-Pane Web UI and full Command-Line Interface (CLI).**
 
-Organize playlists side-by-side, transfer songs in both directions (**TIDAL ↔ Spotify**) with exact **ISRC track matching**, **export & back up** your library to **CSV, JSON, or M3U8**, and **import** any tracklist or spreadsheet (even with just *Title & Artist*). Runs 100% locally on **Windows, macOS, and Linux** — no subscriptions, no track limits, and ready to launch as a standalone app without installing Python.
+Organize playlists side-by-side, transfer songs across all directions (**TIDAL ↔ Spotify ↔ Plex**) with smart **ISRC & local library matching**, **export & back up** your library to **CSV, JSON, or M3U8**, and **import** any tracklist or spreadsheet (even with just *Title & Artist*). Runs 100% locally on **Windows, macOS, and Linux** — no subscriptions, no track limits, and ready to launch as a standalone app without installing Python.
 
 ---
 
@@ -17,8 +17,8 @@ Organize playlists side-by-side, transfer songs in both directions (**TIDAL ↔ 
 
 | Capability | What It Does for You |
 |---|---|
-| 🖥️ **Side-by-Side Dual-Pane UI** | Open any two playlists next to each other (**TIDAL ↔ TIDAL**, **Spotify ↔ Spotify**, or **TIDAL ↔ Spotify**) to compare, drag & drop, copy, or move songs. |
-| 🔄 **Bi-Directional Transfers** | Move or copy playlists between **TIDAL and Spotify** using exact international **ISRC** matching (with smart *Title + Artist* fallback and a detailed transfer report). |
+| 🖥️ **Side-by-Side Dual-Pane UI** | Open any two playlists next to each other across **🎵 TIDAL**, **🟢 Spotify**, and **🟠 Plex / Plexamp** to compare, drag & drop, copy, or move songs. |
+| 🔄 **3-Way Cross-Platform Transfers** | Move or copy playlists freely between **TIDAL ↔ Spotify ↔ Plex** using exact **ISRC** matching for streaming catalogs and strict *Title + Artist* matching for your local Plex music library. |
 | 💾 **Export, Backup & Flexible Import** | **Export** playlists to **CSV** (Excel/DJ tools), **JSON** (full backup), or **M3U8** (VLC/media players). **Import** backups or simple `Title, Artist` spreadsheets into a new or existing playlist. |
 | 🤖 **AI-Generated Playlists** | Ask **any AI** (Gemini, ChatGPT, Claude) to curate a playlist of your liking as a simple `Title,Artist` CSV — paste or upload it to create a playable playlist in seconds! |
 | 🔍 **Smart Duplicate Cleaner** | Finds duplicate tracks and different releases of the same song — with interactive checkboxes so **you** decide which version (or original) to keep or remove. |
@@ -37,11 +37,11 @@ Organize playlists side-by-side, transfer songs in both directions (**TIDAL ↔ 
 
 ## ✨ Detailed Features
 
-- 🔄 **Dual-Platform & Cross-Platform Transfers (TIDAL & Spotify)**:
-  - Independently switch **Panel A** and **Panel B** between **🎵 TIDAL** and **🟢 Spotify**.
-  - **Same-service & cross-service**: Copy or move tracks within TIDAL, within Spotify, or directly between **TIDAL ↔ Spotify**.
-  - **Smart ISRC Track Matching**: Matches tracks via their 12-character ISRC (International Standard Recording Code) for 100% release accuracy, automatically falling back to normalized *Title + Artist* search when needed.
-  - **Detailed Transfer Report**: Shows a clear summary of transferred songs and lists any tracks unavailable on the target streaming service.
+- 🔄 **Multi-Platform & Cross-Platform Transfers (TIDAL, Spotify & Plex)**:
+  - Independently switch **Panel A** and **Panel B** between **🎵 TIDAL**, **🟢 Spotify**, and **🟠 Plex Media Server / Plexamp**.
+  - **Same-service & cross-service**: Copy or move tracks within any service or directly across **TIDAL ↔ Spotify ↔ Plex**.
+  - **Smart ISRC & Local Library Matching**: Matches streaming tracks via their 12-character ISRC (International Standard Recording Code), and matches against your local Plex music library via strict normalized *Title + Artist* verification (including *Various Artists* compilation support).
+  - **Detailed Transfer Report**: Shows a clear summary of transferred songs and lists any tracks unavailable on the target service or missing from your local Plex library.
 - 💾 **Backup, Export & Smart Playlist Import**:
   - **1-Click Export**: Download any playlist as **CSV** (ideal for Excel, Numbers, or DJ software), **JSON** (complete metadata backup), or **M3U8** (for VLC and media players).
   - **Flexible Import Destinations**: Import files into a **brand-new playlist**, or **append** tracks directly into the open playlist in **Panel A** or **Panel B**.
@@ -154,13 +154,20 @@ pip install --upgrade --no-cache-dir tidal-playlist-manager
 3. Click **Save & Authorize Spotify**. A popup window will prompt you to approve access.
 4. Once connected, your Spotify account badge appears and you can select Spotify in either panel!
 
+#### 3. Plex Media Server / Plexamp (Optional — 100% Free & Local)
+1. Click **🟠 Plex** in the top header (or select the **🟠 Plex** tab on Panel A or Panel B).
+2. Connect using whichever method you prefer:
+   - **Option A — 1-Click Sign In with Plex (Recommended)**: Click **🟠 Sign in with Plex (Browser)**, approve in your browser just like Plexamp, and your local/remote Plex Media Server is detected automatically!
+   - **Option B — Direct Server URL & Token**: Enter your Plex server address (e.g. `http://192.168.1.50:32400`) and `X-Plex-Token` to connect directly over your home LAN.
+3. *(Optional)* Click **`Plex ⚙`** in the header anytime to switch between multiple Plex servers or pick a specific Music Library section for track matching.
+
 ---
 
 ## 📖 User Guide (Web UI Walkthrough)
 
 | Feature | How to Use |
 |---|---|
-| **Platform Switcher** | Use the `[ 🎵 TIDAL ]` and `[ 🟢 Spotify ]` tabs at the top of Panel A and Panel B to choose the music service for each side independently. |
+| **Platform Switcher** | Use the `[ 🎵 TIDAL ]`, `[ 🟢 Spotify ]`, and `[ 🟠 Plex ]` tabs at the top of Panel A and Panel B to choose the service for each side independently. |
 | **Dual-Pane View** | Select a playlist in Dropdown A and Dropdown B to inspect and manage two playlists side-by-side. |
 | **Public / Private & Share Link** | Click the `🔒 Private` / `🌐 Public` badge in the playlist header to toggle visibility in 1 click (or set it when creating/editing a playlist). Click `🔗` to copy the direct share URL! |
 | **Cross-Platform Transfer** | Set Panel A to TIDAL and Panel B to Spotify (or vice-versa). Select songs and click `Copy →` or `Move →` (or drag & drop). Matches via ISRC standard with Title/Artist fallback and shows a detailed transfer report. |

@@ -1,15 +1,19 @@
 """FastAPI server providing REST API and static frontend for Tidal Playlist Manager."""
 
+import csv
+import io
+import json
 import logging
 import os
+import re
 from pathlib import Path
-from typing import List, Optional
+from typing import Any, Dict, List, Optional
 
 logger = logging.getLogger(__name__)
 
-from fastapi import FastAPI, HTTPException, Query, Response, status
+from fastapi import FastAPI, HTTPException, Query, Request, Response, status
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, PlainTextResponse
+from fastapi.responses import FileResponse, PlainTextResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -20,12 +24,13 @@ from tidal_manager.local_matcher import (
     pick_directory_dialog,
     scan_local_directory,
 )
+from tidal_manager.plex_client import PlexAuthError, PlexClient, PlexError
 from tidal_manager.spotify_client import SpotifyAuthError, SpotifyClient, SpotifyError
 
 app = FastAPI(
-    title="TIDAL & Spotify Playlist Manager API",
-    version="1.3.0",
-    description="REST API for managing Tidal and Spotify playlists, moving/copying tracks within and across platforms, splitting, merging, duplicates cleaning, and catalog search.",
+    title="TIDAL, Spotify & Plex Playlist Manager API",
+    version="1.7.0",
+    description="REST API for managing TIDAL, Spotify, and Plex playlists, moving/copying tracks within and across platforms, splitting, merging, duplicates cleaning, and catalog search.",
 )
 
 # Allow CORS for development if needed
@@ -40,6 +45,7 @@ app.add_middleware(
 # Global client singletons
 client = TidalClient()
 spotify_client = SpotifyClient()
+plex_client = PlexClient()
 
 # -----------------------------------------------------------------------------
 # Pydantic Request / Response Models
@@ -102,12 +108,26 @@ class ImportPlaylistRequest(BaseModel):
     format_type: Optional[str] = Field("auto", description="'auto', 'json', 'csv', or 'm3u'")
     description: Optional[str] = Field("Imported via TIDAL Playlist Manager", description="Playlist description")
     target_playlist_id: Optional[str] = Field(None, description="Target playlist ID to append tracks to")
+    platform: Optional[str] = Field("tidal", description="Target platform: 'tidal', 'spotify', or 'plex'")
 
 
 class SpotifyConfigRequest(BaseModel):
     client_id: str = Field(..., min_length=5, description="Spotify App Client ID")
     client_secret: str = Field(..., min_length=5, description="Spotify App Client Secret")
     redirect_uri: Optional[str] = Field(None, description="Optional custom OAuth redirect URI")
+
+
+class PlexManualConnectRequest(BaseModel):
+    server_url: str = Field(..., min_length=3, description="Plex Media Server URL (e.g. http://192.168.1.50:32400)")
+    token: str = Field(..., min_length=4, description="X-Plex-Token")
+
+
+class PlexSelectServerRequest(BaseModel):
+    machine_id: str = Field(..., min_length=1, description="Discovered Plex server machineIdentifier")
+
+
+class PlexMusicSectionRequest(BaseModel):
+    section_id: Optional[str] = Field(None, description="Plex music library section ID (empty/None for all)")
 
 
 class MatchLocalDirectoryRequest(BaseModel):
@@ -129,8 +149,8 @@ class CleanDuplicatesRequest(BaseModel):
 
 
 class UniversalTransferRequest(BaseModel):
-    from_platform: str = Field(..., description="'tidal' or 'spotify'")
-    to_platform: str = Field(..., description="'tidal' or 'spotify'")
+    from_platform: str = Field(..., description="'tidal', 'spotify', or 'plex'")
+    to_platform: str = Field(..., description="'tidal', 'spotify', or 'plex'")
     from_playlist_id: str = Field(..., description="Source playlist ID")
     to_playlist_id: str = Field(..., description="Destination playlist ID")
     indices: List[int] = Field(..., min_items=1, description="Track indices in source playlist")
@@ -160,8 +180,15 @@ def get_platform_client(platform: str):
         if not spotify_client.is_authenticated():
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Not logged in to Spotify.")
         return spotify_client
+    elif p == "plex":
+        if not plex_client.is_authenticated():
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Not connected to a Plex Media Server.")
+        return plex_client
     else:
-        raise HTTPException(status_code=400, detail=f"Unsupported platform '{platform}'. Choose 'tidal' or 'spotify'.")
+        raise HTTPException(
+            status_code=400,
+            detail=f"Unsupported platform '{platform}'. Choose 'tidal', 'spotify', or 'plex'.",
+        )
 
 
 
@@ -325,6 +352,137 @@ def spotify_logout():
     """Disconnect Spotify account."""
     spotify_client.logout()
     return {"success": True, "message": "Spotify account disconnected."}
+
+
+# -----------------------------------------------------------------------------
+# Plex Media Server Authentication & Proxy Routes
+# -----------------------------------------------------------------------------
+
+@app.get("/api/plex/status")
+def get_plex_status():
+    """Get current Plex Media Server connection status, discovered servers, and music libraries."""
+    authenticated = plex_client.is_authenticated()
+    sections: List[Dict[str, Any]] = []
+    error_detail: Optional[str] = None
+
+    if authenticated:
+        try:
+            sections = plex_client.list_music_sections()
+        except Exception as e:
+            error_detail = str(e)
+            logger.warning(f"Plex connection check warning: {error_detail}")
+
+    return {
+        "authenticated": authenticated,
+        "server_name": plex_client.server_name,
+        "server_url": plex_client.server_url,
+        "machine_id": plex_client.machine_id,
+        "music_section_id": plex_client.music_section_id,
+        "music_sections": sections,
+        "servers": plex_client._public_servers_list(),
+        "user": plex_client.user_info,
+        "error": error_detail,
+    }
+
+
+@app.post("/api/plex/auth/pin")
+def start_plex_pin_auth():
+    """Start 1-Click Plex OAuth PIN login flow."""
+    try:
+        return plex_client.start_pin_login()
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@app.get("/api/plex/auth/poll")
+def poll_plex_pin_auth(pin_id: Optional[int] = Query(None)):
+    """Poll Plex PIN status and auto-discover Plex Media Servers upon approval."""
+    try:
+        return plex_client.poll_pin_login(pin_id=pin_id)
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@app.post("/api/plex/connect")
+def connect_plex_manual(payload: PlexManualConnectRequest):
+    """Connect directly to a Plex Media Server via URL and X-Plex-Token."""
+    try:
+        res = plex_client.connect_manual(server_url=payload.server_url, token=payload.token)
+        sections = []
+        try:
+            sections = plex_client.list_music_sections()
+        except Exception:
+            pass
+        res["music_sections"] = sections
+        res["servers"] = plex_client._public_servers_list()
+        return res
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@app.post("/api/plex/select-server")
+def select_plex_server(payload: PlexSelectServerRequest):
+    """Switch active Plex Media Server among discovered servers."""
+    try:
+        res = plex_client.select_server(payload.machine_id)
+        res["music_sections"] = plex_client.list_music_sections()
+        res["servers"] = plex_client._public_servers_list()
+        return res
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@app.post("/api/plex/music-section")
+def set_plex_music_section(payload: PlexMusicSectionRequest):
+    """Set preferred Plex music library section for track searches."""
+    plex_client.set_music_section(payload.section_id)
+    return {"success": True, "music_section_id": plex_client.music_section_id}
+
+
+@app.post("/api/plex/logout")
+def plex_logout():
+    """Disconnect Plex Media Server and clear local session."""
+    plex_client.logout()
+    return {"success": True, "message": "Plex server disconnected."}
+
+
+@app.get("/api/plex/thumb")
+def proxy_plex_thumb(path: str = Query(..., min_length=2)):
+    """Proxy Plex cover artwork locally without exposing X-Plex-Token in image URLs."""
+    if not plex_client.is_authenticated():
+        raise HTTPException(status_code=401, detail="Not connected to Plex.")
+    try:
+        img_bytes, content_type = plex_client.fetch_thumb_bytes(path)
+        return Response(
+            content=img_bytes,
+            media_type=content_type,
+            headers={"Cache-Control": "private, max-age=3600"},
+        )
+    except Exception as e:
+        raise HTTPException(status_code=404, detail=str(e))
+
+
+@app.get("/api/plex/stream/{track_id}")
+def proxy_plex_audio_stream(track_id: str, request: Request):
+    """Stream audio track directly from the user's Plex Media Server for the preview player."""
+    if not plex_client.is_authenticated():
+        raise HTTPException(status_code=401, detail="Not connected to Plex.")
+    try:
+        range_hdr = request.headers.get("range")
+        upstream = plex_client.open_track_stream(track_id, range_header=range_hdr)
+        resp_headers = {}
+        for h in ("Content-Range", "Accept-Ranges", "Content-Length"):
+            if h in upstream.headers:
+                resp_headers[h] = upstream.headers[h]
+        media_type = upstream.headers.get("Content-Type", "audio/mpeg")
+        return StreamingResponse(
+            upstream.iter_content(chunk_size=65536),
+            status_code=upstream.status_code,
+            media_type=media_type,
+            headers=resp_headers,
+        )
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=str(e))
 
 
 
@@ -547,57 +705,56 @@ def universal_transfer(payload: UniversalTransferRequest):
                 "message": f"Successfully {'moved' if payload.is_move else 'copied'} {len(selected_tracks)} tracks to '{dst_details.get('name')}'!",
             }
 
-        # 3. TIDAL -> Spotify
-        if from_p == "tidal" and to_p == "spotify":
-            matched_uris = []
-            unmatched = []
-            for t in selected_tracks:
-                m = spotify_client.search_track(isrc=t.get("isrc"), title=t.get("name"), artist=t.get("artist"))
-                if m:
-                    matched_uris.append(m["uri"])
-                else:
-                    unmatched.append(f"{t.get('name')} - {t.get('artist')}")
-
-            if matched_uris:
-                spotify_client.add_tracks(payload.to_playlist_id, matched_uris)
-                if payload.is_move:
-                    client.remove_tracks_by_indices(payload.from_playlist_id, payload.indices)
-
-            msg = f"Transferred {len(matched_uris)} of {len(selected_tracks)} tracks to Spotify playlist '{dst_details.get('name')}'."
-            if unmatched:
-                msg += f" ({len(unmatched)} unmatched)"
-
+        # 3. Plex -> Plex
+        if from_p == "plex" and to_p == "plex":
+            plex_ids = [t["id"] for t in selected_tracks]
+            plex_client.add_tracks(payload.to_playlist_id, plex_ids)
+            if payload.is_move:
+                plex_client.remove_tracks_by_indices(payload.from_playlist_id, payload.indices)
             return {
-                "success": bool(matched_uris),
-                "transferred_count": len(matched_uris),
-                "unmatched_count": len(unmatched),
-                "unmatched_tracks": unmatched,
-                "message": msg,
+                "success": True,
+                "transferred_count": len(selected_tracks),
+                "unmatched_count": 0,
+                "unmatched_tracks": [],
+                "message": f"Successfully {'moved' if payload.is_move else 'copied'} {len(selected_tracks)} tracks to '{dst_details.get('name')}'!",
             }
 
-        # 4. Spotify -> TIDAL
-        if from_p == "spotify" and to_p == "tidal":
-            matched_ids = []
-            unmatched = []
-            for t in selected_tracks:
-                m = client.search_track(isrc=t.get("isrc"), title=t.get("name"), artist=t.get("artist"))
+        # 4. Any Cross-Platform Transfer (TIDAL <-> Spotify <-> Plex)
+        platform_labels = {"tidal": "TIDAL", "spotify": "Spotify", "plex": "Plex"}
+        if from_p in platform_labels and to_p in platform_labels and from_p != to_p:
+            matched_items: List[str] = []
+            matched_src_indices: List[int] = []
+            unmatched: List[str] = []
+
+            valid_indices = [i for i in payload.indices if 0 <= i < len(src_tracks)]
+            for src_idx in valid_indices:
+                t = src_tracks[src_idx]
+                m = dst_client.search_track(
+                    isrc=t.get("isrc"),
+                    title=t.get("name"),
+                    artist=t.get("artist"),
+                )
                 if m:
-                    matched_ids.append(m["id"])
+                    item_ref = m["uri"] if to_p == "spotify" else str(m["id"])
+                    matched_items.append(item_ref)
+                    matched_src_indices.append(src_idx)
                 else:
                     unmatched.append(f"{t.get('name')} - {t.get('artist')}")
 
-            if matched_ids:
-                client.add_tracks(payload.to_playlist_id, matched_ids)
+            if matched_items:
+                dst_client.add_tracks(payload.to_playlist_id, matched_items)
                 if payload.is_move:
-                    spotify_client.remove_tracks_by_indices(payload.from_playlist_id, payload.indices)
+                    # Only remove tracks from source that actually transferred to destination!
+                    src_client.remove_tracks_by_indices(payload.from_playlist_id, matched_src_indices)
 
-            msg = f"Transferred {len(matched_ids)} of {len(selected_tracks)} tracks to TIDAL playlist '{dst_details.get('name')}'."
+            to_label = platform_labels[to_p]
+            msg = f"Transferred {len(matched_items)} of {len(selected_tracks)} tracks to {to_label} playlist '{dst_details.get('name')}'."
             if unmatched:
                 msg += f" ({len(unmatched)} unmatched)"
 
             return {
-                "success": bool(matched_ids),
-                "transferred_count": len(matched_ids),
+                "success": bool(matched_items),
+                "transferred_count": len(matched_items),
                 "unmatched_count": len(unmatched),
                 "unmatched_tracks": unmatched,
                 "message": msg,
@@ -813,6 +970,83 @@ def clean_duplicates(playlist_id: str, payload: Optional[CleanDuplicatesRequest]
 # 2. Backup & Export / Import Routes
 # -----------------------------------------------------------------------------
 
+def _format_generic_playlist_export(details: Dict[str, Any], format_type: str = "json"):
+    """Format any platform's playlist details into JSON, CSV, or M3U8 export bytes."""
+    raw_name = details.get("name") or "playlist"
+    safe_name = re.sub(r"[^\w\-_\. ]", "_", raw_name).strip() or "playlist"
+    tracks = details.get("tracks", [])
+    platform = details.get("platform", "tidal")
+
+    if format_type == "csv":
+        out = io.StringIO()
+        writer = csv.writer(out)
+        writer.writerow(["index", "id", "title", "artist", "album", "duration", "duration_formatted", "isrc", "platform"])
+        for t in tracks:
+            writer.writerow([
+                t.get("index", 0) + 1,
+                t.get("id", ""),
+                t.get("name", ""),
+                t.get("artist", ""),
+                t.get("album", ""),
+                t.get("duration", 0),
+                t.get("duration_formatted", ""),
+                t.get("isrc") or "",
+                platform,
+            ])
+        return out.getvalue(), "text/csv; charset=utf-8", f"{safe_name}.csv"
+
+    elif format_type == "m3u":
+        lines = ["#EXTM3U", f"#PLAYLIST:{raw_name}"]
+        for t in tracks:
+            dur = t.get("duration", -1)
+            artist = t.get("artist", "Unknown Artist")
+            title = t.get("name", "Unknown Title")
+            lines.append(f"#EXTINF:{dur},{artist} - {title}")
+            if platform == "tidal":
+                lines.append(f"#TIDAL-ID:{t.get('id')}")
+                lines.append(f"https://listen.tidal.com/track/{t.get('id')}")
+            elif platform == "spotify":
+                lines.append(f"https://open.spotify.com/track/{t.get('id')}")
+            else:
+                lines.append(f"#PLEX-ID:{t.get('id')}")
+                lines.append(f"{artist} - {title}.mp3")
+        return "\n".join(lines) + "\n", "audio/x-mpegurl; charset=utf-8", f"{safe_name}.m3u8"
+
+    export_data = {
+        "exported_at": "",
+        "platform": platform,
+        "playlist": {
+            "id": details.get("id"),
+            "name": raw_name,
+            "description": details.get("description", ""),
+            "num_tracks": len(tracks),
+            "duration": details.get("duration"),
+            "duration_formatted": details.get("duration_formatted"),
+        },
+        "tracks": tracks,
+    }
+    return json.dumps(export_data, indent=2), "application/json", f"{safe_name}.json"
+
+
+@app.get("/api/{platform}/playlists/{playlist_id}/export")
+def export_platform_playlist(platform: str, playlist_id: str, format: str = Query("json", pattern="^(json|csv|m3u)$")):
+    """Download a playlist backup from TIDAL, Spotify, or Plex as JSON, CSV, or M3U8."""
+    target_client = get_platform_client(platform)
+    try:
+        if platform.lower() == "tidal" and hasattr(target_client, "export_playlist"):
+            content, mime, filename = target_client.export_playlist(playlist_id, format_type=format)
+        else:
+            details = target_client.get_playlist_details(playlist_id)
+            content, mime, filename = _format_generic_playlist_export(details, format_type=format)
+        return Response(
+            content=content,
+            media_type=mime,
+            headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        )
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
 @app.get("/api/playlists/{playlist_id}/export")
 def export_playlist(playlist_id: str, format: str = Query("json", pattern="^(json|csv|m3u)$")):
     """Download a playlist backup as JSON, CSV, or M3U."""
@@ -828,9 +1062,223 @@ def export_playlist(playlist_id: str, format: str = Query("json", pattern="^(jso
         raise HTTPException(status_code=400, detail=str(e))
 
 
+@app.post("/api/{platform}/playlists/{playlist_id}/split")
+def split_platform_playlist(platform: str, playlist_id: str, payload: SplitPlaylistRequest):
+    """Split a playlist on TIDAL or Plex into chunks of max 99 tracks."""
+    target_client = get_platform_client(platform)
+    try:
+        if not hasattr(target_client, "split_playlist"):
+            raise HTTPException(status_code=400, detail=f"Auto-split is not supported on {platform}.")
+        return target_client.split_playlist(
+            playlist_id=playlist_id,
+            max_tracks=payload.max_tracks or 99,
+            rename_original=payload.rename_original if payload.rename_original is not None else True,
+        )
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@app.post("/api/{platform}/playlists/{playlist_id}/shuffle")
+def shuffle_platform_playlist(platform: str, playlist_id: str):
+    """Shuffle playlist tracks on TIDAL or Plex."""
+    target_client = get_platform_client(platform)
+    try:
+        if not hasattr(target_client, "shuffle_playlist"):
+            raise HTTPException(status_code=400, detail=f"Cloud shuffle is not supported on {platform}.")
+        return target_client.shuffle_playlist(playlist_id)
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@app.post("/api/{platform}/playlists/{playlist_id}/sort")
+def sort_platform_playlist(platform: str, playlist_id: str, payload: SortPlaylistRequest):
+    """Permanently save sorted playlist order on TIDAL or Plex."""
+    target_client = get_platform_client(platform)
+    try:
+        if not hasattr(target_client, "reorder_playlist_sorted"):
+            raise HTTPException(status_code=400, detail=f"Permanent save-order is not supported on {platform}.")
+        return target_client.reorder_playlist_sorted(
+            playlist_id=playlist_id,
+            sort_by=payload.sort_by,
+            ascending=payload.ascending if payload.ascending is not None else True,
+        )
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@app.get("/api/{platform}/tracks/{track_id}/preview")
+def get_platform_track_preview(platform: str, track_id: str):
+    """Get audio preview / stream URL for TIDAL or Plex track."""
+    target_client = get_platform_client(platform)
+    try:
+        if hasattr(target_client, "get_track_preview"):
+            return target_client.get_track_preview(track_id)
+        raise HTTPException(status_code=400, detail=f"Preview endpoint not available on {platform}.")
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+def _import_playlist_to_external_platform(platform: str, payload: ImportPlaylistRequest) -> Dict[str, Any]:
+    """Import CSV, JSON, or M3U tracks into a Plex or Spotify playlist via catalog/library matching."""
+    target_client = get_platform_client(platform)
+    raw = (payload.content or "").strip().lstrip("\ufeff")
+    if not raw:
+        raise ValueError("Imported file content is empty.")
+
+    fmt = (payload.format_type or "auto").lower()
+    parsed_title = payload.title or "Imported Playlist"
+    candidates: List[Dict[str, Any]] = []
+
+    if fmt == "auto":
+        if raw.startswith("{") or raw.startswith("["):
+            fmt = "json"
+        elif raw.startswith("#EXTM3U") or raw.startswith("#EXTINF"):
+            fmt = "m3u"
+        else:
+            fmt = "csv"
+
+    if fmt == "json":
+        data = json.loads(raw)
+        raw_items = data.get("tracks", []) if isinstance(data, dict) else (data if isinstance(data, list) else [])
+        if isinstance(data, dict):
+            parsed_title = payload.title or data.get("playlist", {}).get("name") or data.get("title") or parsed_title
+        is_same_platform = isinstance(data, dict) and data.get("platform") == platform
+        for item in raw_items:
+            if isinstance(item, dict):
+                direct_id = str(item.get("id") or "").strip() if is_same_platform else ""
+                candidates.append({
+                    "id": direct_id,
+                    "isrc": str(item.get("isrc") or "").strip(),
+                    "title": str(item.get("title") or item.get("titel") or item.get("name") or "").strip(),
+                    "artist": str(item.get("artist") or item.get("interpret") or "").strip(),
+                })
+    elif fmt == "m3u":
+        last_title, last_artist = "", ""
+        for line in raw.splitlines():
+            line = line.strip()
+            if not line:
+                continue
+            if platform == "plex" and line.startswith("#PLEX-ID:"):
+                pid = line.replace("#PLEX-ID:", "", 1).strip()
+                if pid:
+                    candidates.append({"id": pid, "isrc": "", "title": "", "artist": ""})
+                last_title = last_artist = ""
+            elif line.startswith("#EXTINF:"):
+                info = line.split(",", 1)
+                if len(info) > 1:
+                    meta = info[1].strip()
+                    if " - " in meta:
+                        last_artist, last_title = [p.strip() for p in meta.split(" - ", 1)]
+                    else:
+                        last_artist, last_title = "", meta
+            elif not line.startswith("#") and last_title:
+                candidates.append({"id": "", "isrc": "", "title": last_title, "artist": last_artist})
+                last_title = last_artist = ""
+    else:
+        sample_lines = [l for l in raw.splitlines() if l.strip()]
+        delim = ","
+        if sample_lines:
+            first_l = sample_lines[0]
+            if "\t" in first_l and first_l.count("\t") >= first_l.count(","):
+                delim = "\t"
+            elif ";" in first_l and first_l.count(";") >= first_l.count(","):
+                delim = ";"
+        rows = [r for r in csv.reader(io.StringIO(raw), delimiter=delim) if any(c.strip() for c in r)]
+        if rows:
+            norm_hdr = [re.sub(r"[_\-\s]+", " ", c.strip().lower()) for c in rows[0]]
+            title_syns = {"title", "titel", "titelname", "track", "track name", "song", "song name", "name", "lied"}
+            artist_syns = {"artist", "artists", "artist name", "interpret", "künstler", "kuenstler", "band"}
+            isrc_syns = {"isrc", "isrc code"}
+            t_col = next((i for i, c in enumerate(norm_hdr) if c in title_syns), -1)
+            a_col = next((i for i, c in enumerate(norm_hdr) if c in artist_syns), -1)
+            i_col = next((i for i, c in enumerate(norm_hdr) if c in isrc_syns), -1)
+            has_hdr = any(c != -1 for c in (t_col, a_col, i_col))
+            data_rows = rows[1:] if has_hdr else rows
+            if not has_hdr:
+                t_col = 0
+                a_col = 1 if len(rows[0]) >= 2 else -1
+            for r in data_rows:
+                tv = r[t_col].strip() if t_col != -1 and len(r) > t_col else ""
+                av = r[a_col].strip() if a_col != -1 and len(r) > a_col else ""
+                iv = r[i_col].strip() if i_col != -1 and len(r) > i_col else ""
+                if not av and " - " in tv:
+                    av, tv = [p.strip() for p in tv.split(" - ", 1)]
+                candidates.append({"id": "", "isrc": iv, "title": tv, "artist": av})
+
+    matched_refs: List[str] = []
+    unmatched: List[str] = []
+    for c in candidates:
+        if c["id"]:
+            matched_refs.append(f"spotify:track:{c['id']}" if platform == "spotify" else c["id"])
+            continue
+        m = target_client.search_track(
+            isrc=c["isrc"] or None,
+            title=c["title"] or None,
+            artist=c["artist"] or None,
+        )
+        if m:
+            matched_refs.append(m["uri"] if platform == "spotify" else str(m["id"]))
+        else:
+            desc = f"{c['artist']} - {c['title']}" if (c["artist"] and c["title"]) else (c["title"] or c["isrc"])
+            if desc:
+                unmatched.append(desc)
+
+    if not matched_refs:
+        if unmatched:
+            raise ValueError(f"No matching tracks found on {platform.upper()} for {len(unmatched)} item(s) (e.g. '{unmatched[0]}').")
+        raise ValueError("No valid tracks could be found in the imported file.")
+
+    if payload.target_playlist_id:
+        details = target_client.get_playlist_details(payload.target_playlist_id)
+        target_client.add_tracks(payload.target_playlist_id, matched_refs)
+        return {
+            "success": True,
+            "playlist_id": payload.target_playlist_id,
+            "title": details.get("name") or parsed_title,
+            "imported_tracks_count": len(matched_refs),
+            "unmatched_count": len(unmatched),
+            "unmatched_tracks": unmatched[:50],
+            "platform": platform,
+            "mode": "appended",
+        }
+
+    new_pl = target_client.create_playlist(
+        title=parsed_title,
+        description=payload.description or "Imported via TIDAL Playlist Manager",
+    )
+    target_client.add_tracks(new_pl["id"], matched_refs)
+    return {
+        "success": True,
+        "playlist_id": new_pl["id"],
+        "title": parsed_title,
+        "imported_tracks_count": len(matched_refs),
+        "unmatched_count": len(unmatched),
+        "unmatched_tracks": unmatched[:50],
+        "platform": platform,
+        "mode": "created",
+    }
+
+
 @app.post("/api/playlists/import")
 def import_playlist(payload: ImportPlaylistRequest):
-    """Import a playlist from uploaded JSON, CSV, or M3U content."""
+    """Import a playlist from uploaded JSON, CSV, or M3U content into TIDAL, Spotify, or Plex."""
+    platform = (payload.platform or "tidal").lower().strip()
+    if platform in ("plex", "spotify"):
+        try:
+            return _import_playlist_to_external_platform(platform, payload)
+        except HTTPException:
+            raise
+        except Exception as e:
+            raise HTTPException(status_code=400, detail=str(e))
+
     ensure_authenticated()
     try:
         return client.import_playlist(

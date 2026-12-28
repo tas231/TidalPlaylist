@@ -43,3 +43,18 @@ else:
 
 SPOTIFY_DEFAULT_REDIRECT_URI = f"http://{DEFAULT_HOST}:{DEFAULT_PORT}/api/spotify/callback"
 
+# Plex Session & Configuration file
+_env_plex = os.environ.get("PLEX_SESSION_FILE")
+if _env_plex:
+    PLEX_SESSION_FILE = Path(_env_plex).expanduser().resolve()
+else:
+    local_plex = BASE_DIR / ".plex_session.json"
+    cwd_plex = Path.cwd() / ".plex_session.json"
+    home_plex = Path.home() / ".plex_session.json"
+    if (BASE_DIR / "main.py").exists() or (BASE_DIR / "run.sh").exists():
+        PLEX_SESSION_FILE = local_plex
+    elif cwd_plex.exists():
+        PLEX_SESSION_FILE = cwd_plex
+    else:
+        PLEX_SESSION_FILE = home_plex
+
