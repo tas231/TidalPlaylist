@@ -156,6 +156,38 @@ class TestPlexClient(unittest.TestCase):
         miss = self.plex.search_track(title="Bohemian Rhapsody", artist="Daft Punk")
         self.assertIsNone(miss)
 
+    def test_search_track_curly_apostrophe_fragment_and_clean_404(self):
+        self.plex.server_url = "http://127.0.0.1:32400"
+        self.plex.server_token = "tok-1"
+        self.plex.machine_id = "mach-1"
+
+        # Simulate Plex SQLite missing ASCII "'" on first query, then finding curly "’" on fragment query
+        def fake_search_catalog(q, limit=60, title_only=False):
+            if "'" in q:
+                return []
+            return [
+                {
+                    "id": "323177",
+                    "name": "(I Saw Santa) Rockin’ Around the Christmas Tree",
+                    "artist": "The Beach Boys",
+                    "album": "Christmas With the Beach Boys",
+                    "duration": 142,
+                }
+            ]
+
+        self.plex.search_catalog = MagicMock(side_effect=fake_search_catalog)
+        hit = self.plex.search_track(title="Rockin' Around the Christmas Tree", artist="Beach Boys")
+        self.assertIsNotNone(hit)
+        self.assertEqual(hit["id"], "323177")
+
+        # Verify 404 HTML response is sanitized without raw <html> tags
+        resp_404 = MagicMock(ok=False, status_code=404, text="<html><head><title>Not Found</title></head><body><h1>404 Not Found</h1></body></html>")
+        self.plex.http.request = MagicMock(return_value=resp_404)
+        with self.assertRaises(PlexError) as ctx:
+            self.plex._request("GET", "/playlists/bad-uuid")
+        self.assertNotIn("<html>", str(ctx.exception))
+        self.assertIn("404", str(ctx.exception))
+
     def test_add_remove_and_reorder_plex_tracks(self):
         self.plex.server_url = "http://127.0.0.1:32400"
         self.plex.server_token = "tok-1"

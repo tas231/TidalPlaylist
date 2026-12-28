@@ -3,8 +3,8 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>TIDAL Playlist Manager</title>
-  <link rel="stylesheet" href="/static/style.css">
+  <title>TIDAL, Spotify &amp; Plex Playlist Manager</title>
+  <link rel="stylesheet" href="/static/style.css?v=1.7.1">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
@@ -177,7 +177,7 @@
               </div>
 
               <div class="playlist-select-wrap">
-                <select id="select-playlist-a" class="playlist-dropdown">
+                <select id="select-playlist-a" class="playlist-dropdown" autocomplete="off">
                   <option value="">Select a Playlist...</option>
                 </select>
               </div>
@@ -326,7 +326,7 @@
               </div>
 
               <div class="playlist-select-wrap">
-                <select id="select-playlist-b" class="playlist-dropdown">
+                <select id="select-playlist-b" class="playlist-dropdown" autocomplete="off">
                   <option value="">Select a Playlist...</option>
                 </select>
               </div>
@@ -1057,6 +1057,6 @@
   <!-- Toast Notification Container -->
   <div id="toast-container" class="toast-container"></div>
 
-  <script src="/static/app.js"></script>
+  <script src="/static/app.js?v=1.7.1"></script>
 </body>
 </html>

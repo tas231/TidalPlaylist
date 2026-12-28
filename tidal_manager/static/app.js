@@ -34,6 +34,8 @@ const state = {
     sortBy: "original",
     sortAscending: true,
     duplicateIndices: new Set(),
+    playlistsReqId: 0,
+    detailsReqId: 0,
   },
   paneB: {
     platform: "tidal",
@@ -46,6 +48,8 @@ const state = {
     sortBy: "original",
     sortAscending: true,
     duplicateIndices: new Set(),
+    playlistsReqId: 0,
+    detailsReqId: 0,
   },
   audioPlayer: {
     activeTrackId: null,
@@ -365,7 +369,7 @@ async function checkAuthStatus() {
   try {
     const data = await api("/api/auth/status");
     if (data.logged_in) {
-      setAuthenticated(data.user);
+      await setAuthenticated(data.user);
       await loadPlaylists();
     } else {
       setUnauthenticated();
@@ -375,7 +379,31 @@ async function checkAuthStatus() {
   }
 }
 
-function setAuthenticated(user) {
+function syncPanePlatformTabsUI(paneKey) {
+  const activePlat = state[paneKey].platform || "tidal";
+  document.querySelectorAll(`.platform-tabs[data-pane="${paneKey}"] .platform-tab`).forEach((tab) => {
+    tab.classList.toggle("active", tab.dataset.platform === activePlat);
+  });
+}
+
+async function restoreSavedPanePlatforms() {
+  for (const paneKey of ["paneA", "paneB"]) {
+    let saved = null;
+    try {
+      saved = localStorage.getItem(`tpm_${paneKey}_platform`);
+    } catch (e) {}
+    if (saved === "plex" && state.plex.authenticated) {
+      state[paneKey].platform = "plex";
+    } else if (saved === "spotify" && state.spotify.authenticated) {
+      state[paneKey].platform = "spotify";
+    } else {
+      state[paneKey].platform = "tidal";
+    }
+    syncPanePlatformTabsUI(paneKey);
+  }
+}
+
+async function setAuthenticated(user) {
   state.auth.loggedIn = true;
   state.auth.user = user;
 
@@ -393,8 +421,8 @@ function setAuthenticated(user) {
   el.userName.title = uname;
   el.userCountry.textContent = user.country_code || "US";
 
-  checkSpotifyStatus();
-  checkPlexStatus();
+  await Promise.all([checkSpotifyStatus(), checkPlexStatus()]);
+  await restoreSavedPanePlatforms();
 
   clearInterval(state.pollInterval);
   clearInterval(state.countdownInterval);
@@ -843,12 +871,31 @@ async function handlePlatformSwitch(paneKey, newPlatform) {
 
   pState.platform = newPlatform;
   pState.playlistId = null;
+  pState.details = null;
+  pState.tracks = [];
+  pState.filteredTracks = [];
   pState.selectedIndices.clear();
+  pState.duplicateIndices.clear();
+
+  try {
+    localStorage.setItem(`tpm_${paneKey}_platform`, newPlatform);
+  } catch (e) {}
+
+  // Immediately clear old platform's dropdown & details before network call
+  const isA = paneKey === "paneA";
+  const selectEl = isA ? el.selectA : el.selectB;
+  const infoEl = isA ? el.infoA : el.infoB;
+  const listEl = isA ? el.listA : el.listB;
+  const emptyEl = isA ? el.emptyA : el.emptyB;
+  selectEl.innerHTML = `<option value="">Loading ${newPlatform.toUpperCase()} playlists...</option>`;
+  infoEl.classList.add("hidden");
+  listEl.classList.add("hidden");
+  emptyEl.classList.remove("hidden");
+  emptyEl.innerHTML = `<div class="spinner"></div> Loading ${newPlatform.toUpperCase()} playlists...`;
+  updateSelectionCounter(paneKey);
 
   // Update tabs UI
-  document.querySelectorAll(`.platform-tabs[data-pane="${paneKey}"] .platform-tab`).forEach((tab) => {
-    tab.classList.toggle("active", tab.dataset.platform === newPlatform);
-  });
+  syncPanePlatformTabsUI(paneKey);
 
   // Load playlists for newly selected platform
   await loadPanePlaylists(paneKey);
@@ -870,10 +917,21 @@ async function loadPanePlaylists(paneKey) {
   const isA = paneKey === "paneA";
   const pState = state[paneKey];
   const selectEl = isA ? el.selectA : el.selectB;
+  const reqPlatform = pState.platform || "tidal";
+  const reqId = ++pState.playlistsReqId;
 
   try {
-    const playlists = await api(`/api/${pState.platform}/playlists`);
+    const playlists = await api(`/api/${reqPlatform}/playlists`);
+    // Discard stale out-of-order response if user already switched platform or triggered a newer load!
+    if (pState.platform !== reqPlatform || pState.playlistsReqId !== reqId) {
+      return;
+    }
+
     pState.playlists = playlists;
+    const hasCurrent = pState.playlistId && playlists.some((p) => String(p.id) === String(pState.playlistId));
+    if (!hasCurrent) {
+      pState.playlistId = null;
+    }
     populateDropdown(selectEl, playlists, pState.playlistId);
 
     if (pState.playlistId) {
@@ -882,19 +940,25 @@ async function loadPanePlaylists(paneKey) {
       await loadPlaylistDetails(paneKey, null);
     }
   } catch (err) {
-    showToast(`Error loading ${pState.platform.toUpperCase()} playlists: ${err.message}`, "error");
+    if (pState.platform !== reqPlatform || pState.playlistsReqId !== reqId) {
+      return;
+    }
+    pState.playlists = [];
+    populateDropdown(selectEl, [], null);
+    await loadPlaylistDetails(paneKey, null);
+    showToast(`Error loading ${reqPlatform.toUpperCase()} playlists: ${err.message}`, "error");
   }
 }
 
 function populateDropdown(selectEl, playlists, currentSelectedId) {
-  const prevVal = currentSelectedId || selectEl.value;
+  const prevVal = currentSelectedId !== undefined ? currentSelectedId : selectEl.value;
   selectEl.innerHTML = '<option value="">-- Choose a Playlist --</option>';
 
   playlists.forEach((pl) => {
     const opt = document.createElement("option");
     opt.value = pl.id;
     opt.textContent = `${pl.name} (${pl.num_tracks} tracks)`;
-    if (pl.id === prevVal) {
+    if (prevVal && String(pl.id) === String(prevVal)) {
       opt.selected = true;
     }
     selectEl.appendChild(opt);
@@ -907,6 +971,8 @@ async function loadPlaylistDetails(paneKey, playlistId) {
   const listEl = isA ? el.listA : el.listB;
   const emptyEl = isA ? el.emptyA : el.emptyB;
   const infoEl = isA ? el.infoA : el.infoB;
+  const reqPlatform = pState.platform || "tidal";
+  const reqId = ++pState.detailsReqId;
 
   if (!playlistId) {
     pState.playlistId = null;
@@ -931,7 +997,10 @@ async function loadPlaylistDetails(paneKey, playlistId) {
   listEl.classList.add("hidden");
 
   try {
-    const data = await api(`/api/${pState.platform}/playlists/${playlistId}`);
+    const data = await api(`/api/${reqPlatform}/playlists/${playlistId}`);
+    if (pState.platform !== reqPlatform || pState.detailsReqId !== reqId) {
+      return;
+    }
     pState.details = data;
     pState.tracks = data.tracks || [];
 
@@ -1426,11 +1495,35 @@ async function transferTracks(fromPaneKey, toPaneKey, isMove = false) {
 
   const indices = Array.from(src.selectedIndices);
   const actionName = isMove ? "Moving" : "Copying";
-  const crossDesc = (src.platform !== dst.platform)
+  const isCross = src.platform !== dst.platform;
+  const crossDesc = isCross
     ? ` (${src.platform.toUpperCase()} → ${dst.platform.toUpperCase()})`
     : "";
 
-  showToast(`${actionName} ${indices.length} tracks to '${dst.details?.name || 'playlist'}'${crossDesc}...`, "info");
+  // Disable transfer dock buttons and show clear live progress indicator!
+  const dockBtns = [el.btnCopyAToB, el.btnMoveAToB, el.btnCopyBToA, el.btnMoveBToA];
+  const activeBtn = fromPaneKey === "paneA"
+    ? (isMove ? el.btnMoveAToB : el.btnCopyAToB)
+    : (isMove ? el.btnMoveBToA : el.btnCopyBToA);
+  const origBtnHtml = activeBtn ? activeBtn.innerHTML : "";
+  dockBtns.forEach((b) => { if (b) b.disabled = true; });
+  if (activeBtn) {
+    activeBtn.innerHTML = `<span class="spinner" style="width:13px;height:13px;border-width:2px;"></span> ${isCross ? "Matching" : actionName} (${indices.length})...`;
+  }
+
+  const dstEmptyEl = toPaneKey === "paneA" ? el.emptyA : el.emptyB;
+  const dstListEl = toPaneKey === "paneA" ? el.listA : el.listB;
+  if (dstEmptyEl && dst.tracks.length === 0) {
+    dstListEl.classList.add("hidden");
+    dstEmptyEl.classList.remove("hidden");
+    dstEmptyEl.innerHTML = `<div class="spinner"></div> Matching &amp; transferring ${indices.length} tracks to ${dst.platform.toUpperCase()}...`;
+  }
+
+  showToast(
+    `⏳ ${actionName} ${indices.length} tracks to '${dst.details?.name || 'playlist'}'${crossDesc}... Please wait while matching tracks.`,
+    "info",
+    isCross && indices.length > 15 ? 45000 : 8000
+  );
 
   try {
     const payload = {
@@ -1450,7 +1543,7 @@ async function transferTracks(fromPaneKey, toPaneKey, isMove = false) {
     if (res.unmatched_count > 0) {
       showTransferReport(res);
     } else {
-      showToast(res.message, "success");
+      showToast(res.message, "success", 5000);
     }
 
     await loadPlaylistDetails(toPaneKey, dst.playlistId);
@@ -1459,7 +1552,11 @@ async function transferTracks(fromPaneKey, toPaneKey, isMove = false) {
     }
     await refreshDropdownCounts();
   } catch (err) {
-    showToast(`Transfer failed: ${err.message}`, "error");
+    await loadPlaylistDetails(toPaneKey, dst.playlistId);
+    showToast(`Transfer failed: ${err.message}`, "error", 7000);
+  } finally {
+    dockBtns.forEach((b) => { if (b) b.disabled = false; });
+    if (activeBtn) activeBtn.innerHTML = origBtnHtml;
   }
 }
 

@@ -537,6 +537,7 @@ body {
 
 .playlist-select-wrap {
   flex: 1;
+  min-width: 0;
 }
 
 .playlist-dropdown {

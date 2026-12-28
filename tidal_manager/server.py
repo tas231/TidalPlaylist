@@ -727,13 +727,21 @@ def universal_transfer(payload: UniversalTransferRequest):
             unmatched: List[str] = []
 
             valid_indices = [i for i in payload.indices if 0 <= i < len(src_tracks)]
-            for src_idx in valid_indices:
-                t = src_tracks[src_idx]
-                m = dst_client.search_track(
-                    isrc=t.get("isrc"),
-                    title=t.get("name"),
-                    artist=t.get("artist"),
-                )
+            valid_tracks = [src_tracks[i] for i in valid_indices]
+
+            if hasattr(dst_client, "search_tracks_batch") and len(valid_tracks) > 1:
+                batch_results = dst_client.search_tracks_batch(valid_tracks)
+            else:
+                batch_results = [
+                    dst_client.search_track(
+                        isrc=t.get("isrc"),
+                        title=t.get("name"),
+                        artist=t.get("artist"),
+                    )
+                    for t in valid_tracks
+                ]
+
+            for src_idx, t, m in zip(valid_indices, valid_tracks, batch_results):
                 if m:
                     item_ref = m["uri"] if to_p == "spotify" else str(m["id"])
                     matched_items.append(item_ref)
@@ -1394,5 +1402,5 @@ if static_dir.exists():
     def serve_frontend():
         index_file = static_dir / "index.html"
         if index_file.exists():
-            return FileResponse(index_file)
+            return FileResponse(index_file, headers={"Cache-Control": "no-cache, no-store, must-revalidate"})
         return {"message": "Frontend not found"}

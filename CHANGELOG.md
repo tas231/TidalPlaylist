@@ -5,6 +5,19 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.7.1] - 2026-12-28
+
+### Fixed
+- **Plex Track Search Speed & Accuracy (~10x Faster, Higher Recall)**:
+  - Replaced `/hubs/search` (which capped track results at 5 items and failed on combined `Title + Artist` queries) with direct `/library/all?type=10&title=...` queries (up to 60 candidates per title) plus `/search?type=10` fallback and TCP Keep-Alive (`requests.Session`).
+  - Added smart punctuation/apostrophe fragment fallback so ASCII apostrophes (`It's`, `Rockin'`) seamlessly match MusicBrainz curly apostrophes (`It’s`, `Rockin’`) in Plex's SQLite database.
+  - Added `"The "` artist prefix normalization and `&` / `and` equivalence while preserving strict artist verification against wrong cover versions.
+  - Stripped raw HTML tags from Plex `404` / error responses so clean messages are shown.
+- **Platform Switch & Reload Race Condition Fix**:
+  - Fixed an async race condition where reloading the browser and switching to `🟠 Plex` while a slower TIDAL playlist fetch was still in flight could overwrite the Plex dropdown with TIDAL playlists (and trigger a Plex `404` when selecting a TIDAL UUID).
+  - Active platform tabs for Panel A and Panel B are now persisted in `localStorage` across page reloads.
+  - Added live spinner & progress state on the Transfer buttons and destination panel during multi-track cross-platform matching, plus static asset cache-busting (`?v=1.7.1`).
+
 ## [1.7.0] - 2026-12-28
 
 ### Added

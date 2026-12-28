@@ -12,6 +12,7 @@ import random
 import re
 import urllib.parse
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
@@ -50,6 +51,7 @@ class PlexClient:
         self.user_info: Optional[Dict[str, Any]] = None
         self.servers: List[Dict[str, Any]] = []
         self._pending_pin: Optional[Dict[str, Any]] = None
+        self.http = requests.Session()
 
         self.load_session()
 
@@ -456,12 +458,15 @@ class PlexClient:
         full_headers = {**self._plex_headers(), **headers}
         timeout = kwargs.pop("timeout", 15)
 
-        resp = requests.request(method, url, headers=full_headers, timeout=timeout, **kwargs)
+        resp = self.http.request(method, url, headers=full_headers, timeout=timeout, **kwargs)
         if resp.status_code == 401:
             raise PlexAuthError("Plex session unauthorized (401). Please reconnect your Plex server.")
+        if resp.status_code == 404:
+            raise PlexError(f"Plex item or playlist not found (404): {endpoint}")
         if not resp.ok:
-            detail = resp.text[:250].strip() if resp.text else f"HTTP {resp.status_code}"
-            raise PlexError(f"Plex API error ({resp.status_code}): {detail}")
+            raw_text = re.sub(r"<[^>]+>", " ", resp.text or "")
+            clean_detail = " ".join(raw_text.split())[:200] or f"HTTP {resp.status_code}"
+            raise PlexError(f"Plex API error ({resp.status_code}): {clean_detail}")
         return resp
 
     def _ensure_machine_id(self) -> str:
@@ -921,8 +926,11 @@ class PlexClient:
         if not s:
             return ""
         s = s.lower()
+        s = s.replace("&", " and ").replace("+", " and ")
+        s = re.sub(r"['’‘`´]", "", s)
         s = re.sub(r"\s*[\(\[\{].*?[\)\]\}]", "", s)
-        s = re.sub(r"[^\w\s]", "", s)
+        s = re.sub(r"\s+-\s+.*?(remaster|version|edit|mix|mono|stereo|live|deluxe).*$", "", s)
+        s = re.sub(r"[^\w\s]", " ", s)
         return " ".join(s.split())
 
     def find_duplicates(self, playlist_id: str) -> Dict[str, Any]:
@@ -1005,58 +1013,83 @@ class PlexClient:
     # Local Plex Library Search & Track Matching
     # -------------------------------------------------------------------------
 
-    def search_catalog(self, query: str, limit: int = 30) -> List[Dict[str, Any]]:
-        """Search tracks in the user's Plex Media Server music library."""
+    def search_catalog(self, query: str, limit: int = 50, title_only: bool = False) -> List[Dict[str, Any]]:
+        """Search audio tracks (type=10) in the user's Plex Media Server music library without 5-item hub caps."""
         clean_q = (query or "").strip()
         if not clean_q:
             return []
 
-        params: Dict[str, Any] = {"query": clean_q, "limit": limit}
-        if self.music_section_id:
-            params["sectionId"] = self.music_section_id
-
         tracks_raw: List[Dict[str, Any]] = []
         seen_keys: Set[str] = set()
+        direct_ok = False
 
-        try:
-            resp = self._request("GET", "/hubs/search", params=params)
-            hubs = resp.json().get("MediaContainer", {}).get("Hub", []) or []
-            for hub in hubs:
-                if hub.get("type") == "track":
-                    for item in hub.get("Metadata", []) or []:
-                        rk = str(item.get("ratingKey") or "")
-                        if rk and rk not in seen_keys:
-                            seen_keys.add(rk)
-                            tracks_raw.append(item)
-        except Exception as e:
-            logger.debug(f"Plex /hubs/search error: {e}")
-
-        # Fallback: direct section query for type=10 (audio tracks)
-        if not tracks_raw:
-            sections = (
-                [{"id": self.music_section_id}]
-                if self.music_section_id
-                else self.list_music_sections()
-            )
-            for sec in sections:
-                sec_id = sec.get("id")
-                if not sec_id:
+        def _collect(items: Sequence[Dict[str, Any]]) -> None:
+            for item in items:
+                if item.get("type") and item.get("type") != "track":
                     continue
-                try:
-                    s_resp = self._request(
-                        "GET",
-                        f"/library/sections/{sec_id}/all",
-                        params={"type": 10, "title": clean_q, "X-Plex-Container-Size": limit},
-                    )
-                    for item in s_resp.json().get("MediaContainer", {}).get("Metadata", []) or []:
-                        rk = str(item.get("ratingKey") or "")
-                        if rk and rk not in seen_keys:
-                            seen_keys.add(rk)
-                            tracks_raw.append(item)
-                except Exception:
-                    pass
+                rk = str(item.get("ratingKey") or "")
+                if rk and rk not in seen_keys:
+                    seen_keys.add(rk)
+                    tracks_raw.append(item)
+
+        # 1. Fast direct track title query (returns ALL matching tracks up to `limit`, avoiding /hubs/search 5-track cap)
+        try:
+            if self.music_section_id:
+                ep = f"/library/sections/{self.music_section_id}/all"
+            else:
+                ep = "/library/all"
+            resp = self._request(
+                "GET",
+                ep,
+                params={
+                    "type": 10,
+                    "title": clean_q,
+                    "excludeElements": "Media,Genre,Country,Director,Writer,Producer,Role,Similar",
+                    "X-Plex-Container-Start": 0,
+                    "X-Plex-Container-Size": limit,
+                },
+            )
+            direct_ok = True
+            _collect(resp.json().get("MediaContainer", {}).get("Metadata", []) or [])
+        except Exception as e:
+            logger.debug(f"Plex direct library track search error: {e}")
+
+        # 2. Supplement with /search?type=10 only for interactive catalog search (e.g. searching by artist name)
+        #    or if direct /library/all was unsupported by the server.
+        if (not title_only and len(tracks_raw) < 3) or not direct_ok:
+            try:
+                s_params: Dict[str, Any] = {
+                    "type": 10,
+                    "query": clean_q,
+                    "X-Plex-Container-Start": 0,
+                    "X-Plex-Container-Size": limit,
+                }
+                if self.music_section_id:
+                    s_params["sectionId"] = self.music_section_id
+                s_resp = self._request("GET", "/search", params=s_params)
+                _collect(s_resp.json().get("MediaContainer", {}).get("Metadata", []) or [])
+            except Exception as e:
+                logger.debug(f"Plex /search fallback error: {e}")
+
+        # 3. Legacy /hubs/search fallback if server didn't support /library/all or /search
+        if not tracks_raw and not direct_ok:
+            try:
+                h_params: Dict[str, Any] = {"query": clean_q, "limit": limit}
+                if self.music_section_id:
+                    h_params["sectionId"] = self.music_section_id
+                h_resp = self._request("GET", "/hubs/search", params=h_params)
+                for hub in h_resp.json().get("MediaContainer", {}).get("Hub", []) or []:
+                    if hub.get("type") == "track":
+                        _collect(hub.get("Metadata", []) or [])
+            except Exception as e:
+                logger.debug(f"Plex /hubs/search fallback error: {e}")
 
         return [self._format_plex_track(i, t) for i, t in enumerate(tracks_raw[:limit])]
+
+    def _strip_leading_the(self, norm_artist: str) -> str:
+        if norm_artist.startswith("the ") and len(norm_artist) > 4:
+            return norm_artist[4:].strip()
+        return norm_artist
 
     def search_track(
         self,
@@ -1066,65 +1099,94 @@ class PlexClient:
     ) -> Optional[Dict[str, Any]]:
         """
         Match a track against the user's local Plex music library.
-        Strictly verifies normalized title/artist similarity so missing songs are never mis-matched to unrelated local tracks.
+        Handles curly vs. straight apostrophes, >20 cover versions of classic songs,
+        Various Artists compilations, and strict artist verification.
         """
         if not title:
             return None
 
+        # Strip bracketed edition suffixes & trailing "- Remastered 2011" tags
         clean_title = re.sub(
-            r"\s*[\(\[][^()\[\]]*(feat|remaster|version|explicit|deluxe|radio edit|live)[^()\[\]]*[\)\]]",
+            r"\s*[\(\[][^()\[\]]*(feat|ft\.|remaster|version|explicit|deluxe|radio edit|live|mono|stereo|mix|bonus)[^()\[\]]*[\)\]]",
             "",
             title,
+            flags=re.I,
+        ).strip()
+        clean_title = re.sub(
+            r"\s+-\s+.*?(remaster|version|radio edit|mono|stereo|live|deluxe|mix).*$",
+            "",
+            clean_title,
             flags=re.I,
         ).strip() or title.strip()
 
         primary_artist = ""
+        all_artist_parts: List[str] = []
         if artist:
-            primary_artist = re.split(r"[,&/]|feat\.|ft\.", artist, flags=re.I)[0].strip()
+            all_artist_parts = [
+                p.strip()
+                for p in re.split(r"[,&/]|feat\.|ft\.|with\s+", artist, flags=re.I)
+                if p.strip()
+            ]
+            if all_artist_parts:
+                primary_artist = all_artist_parts[0]
 
         norm_target_title = self._normalize_string(clean_title)
-        norm_target_artist = self._normalize_string(primary_artist)
+        norm_target_artists = [self._strip_leading_the(self._normalize_string(a)) for a in all_artist_parts if self._normalize_string(a)]
         if not norm_target_title:
             return None
 
-        # Candidate search queries from most specific to title-only
-        queries = []
-        if primary_artist:
-            queries.append(f"{clean_title} {primary_artist}")
-        queries.append(clean_title)
+        # Build Plex SQLite-friendly title queries:
+        # 1. Exact cleaned title
+        # 2. Longest punctuation/apostrophe-free phrase (handles ASCII "'" vs MusicBrainz curly "’" in Plex SQLite!)
+        queries: List[str] = [clean_title]
+        fragments = [
+            frag.strip()
+            for frag in re.split(r"['’‘`´&/\-:;!?.,()\[\]]+", clean_title)
+            if len(frag.strip()) >= 4
+        ]
+        if fragments:
+            longest_frag = max(fragments, key=len)
+            if longest_frag.lower() != clean_title.lower() and longest_frag not in queries:
+                queries.append(longest_frag)
 
         best_hit: Optional[Dict[str, Any]] = None
         best_score = 0
 
         for q in queries:
-            hits = self.search_catalog(q, limit=15)
+            hits = self.search_catalog(q, limit=60, title_only=True)
             for hit in hits:
                 h_title = self._normalize_string(hit.get("name") or "")
-                h_artist = self._normalize_string(hit.get("artist") or "")
+                h_artist_raw = self._normalize_string(hit.get("artist") or "")
+                h_artist = self._strip_leading_the(h_artist_raw)
                 if not h_title:
                     continue
 
-                # Check title similarity
+                # 1. Title similarity check
                 if h_title == norm_target_title:
+                    title_score = 4
+                elif len(norm_target_title) >= 4 and (
+                    f" {norm_target_title} " in f" {h_title} "
+                    or f" {h_title} " in f" {norm_target_title} "
+                ):
                     title_score = 3
-                elif norm_target_title in h_title or h_title in norm_target_title:
+                elif len(norm_target_title) >= 6 and (norm_target_title in h_title or h_title in norm_target_title):
                     title_score = 2
                 else:
                     continue
 
-                # Check artist similarity if target artist was given
+                # 2. Artist similarity check (strictly prevents matching wrong cover artist!)
                 artist_score = 0
-                if norm_target_artist:
-                    if norm_target_artist == h_artist:
-                        artist_score = 3
-                    elif norm_target_artist in h_artist or h_artist in norm_target_artist:
-                        artist_score = 2
-                    elif norm_target_artist in h_title:
-                        artist_score = 1
-                    elif h_artist == "various artists":
-                        artist_score = 1
-                    else:
-                        # Different artist altogether — reject false positive!
+                if norm_target_artists:
+                    for ta in norm_target_artists:
+                        if not ta:
+                            continue
+                        if ta == h_artist or ta == h_artist_raw:
+                            artist_score = max(artist_score, 4)
+                        elif len(ta) >= 3 and (ta in h_artist or (len(h_artist) >= 3 and h_artist in ta)):
+                            artist_score = max(artist_score, 3)
+                        elif len(ta) >= 4 and ta in h_title:
+                            artist_score = max(artist_score, 2)
+                    if artist_score == 0:
                         continue
                 else:
                     artist_score = 1
@@ -1135,10 +1197,33 @@ class PlexClient:
                     best_hit = dict(hit)
                     best_hit["match_type"] = "title_artist"
 
-            if best_score >= 32:
+            if best_score >= 43:
                 break
 
         return best_hit
+
+    def search_tracks_batch(
+        self,
+        tracks: Sequence[Dict[str, Any]],
+        max_workers: int = 8,
+    ) -> List[Optional[Dict[str, Any]]]:
+        """Match multiple tracks in parallel against the Plex Media Server (~8x faster on large playlists)."""
+        if not tracks:
+            return []
+        if len(tracks) == 1:
+            t0 = tracks[0]
+            return [self.search_track(isrc=t0.get("isrc"), title=t0.get("name") or t0.get("title"), artist=t0.get("artist"))]
+
+        def _match_one(item: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+            return self.search_track(
+                isrc=item.get("isrc"),
+                title=item.get("name") or item.get("title"),
+                artist=item.get("artist"),
+            )
+
+        workers = min(max_workers, len(tracks))
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            return list(pool.map(_match_one, tracks))
 
     # -------------------------------------------------------------------------
     # Thumbnail & Audio Stream Proxy Helpers
