@@ -637,6 +637,62 @@ class PlexClient:
 
         return display_artist, candidates
 
+    _BROWSER_TRANSCODE_CODECS = {
+        "alac", "wma", "ape", "wv", "dsd", "dff", "dsf", "ac3", "eac3", "dts", "aiff", "aif",
+    }
+
+    _AUDIO_MIME_BY_EXT = {
+        ".mp3": "audio/mpeg",
+        ".flac": "audio/flac",
+        ".ogg": "audio/ogg",
+        ".oga": "audio/ogg",
+        ".opus": "audio/ogg",
+        ".m4a": "audio/mp4",
+        ".mp4": "audio/mp4",
+        ".aac": "audio/aac",
+        ".wav": "audio/wav",
+        ".weba": "audio/webm",
+        ".webm": "audio/webm",
+    }
+
+    def _is_part_accessible(self, part_key: Optional[str]) -> bool:
+        """
+        Verify via fast LAN HEAD probe that a Plex Media Part exists on disk.
+        Filters out stale ghost entries left behind when folders are moved without emptying Plex Trash.
+        """
+        if not part_key:
+            return True
+        if not self.is_authenticated() or not self.server_url:
+            return True
+
+        url = part_key if part_key.startswith("http") else f"{self.server_url}{part_key}"
+        headers = {**self._plex_headers(), "Accept": "*/*"}
+        sess = self._get_http_session()
+        try:
+            resp = sess.request("HEAD", url, headers=headers, timeout=3)
+            try:
+                if resp.status_code == 404:
+                    return False
+                if resp.ok:
+                    return True
+                if resp.status_code == 405:
+                    r2 = sess.request(
+                        "GET",
+                        url,
+                        headers={**headers, "Range": "bytes=0-0"},
+                        stream=True,
+                        timeout=3,
+                    )
+                    try:
+                        return r2.status_code != 404 and r2.ok
+                    finally:
+                        r2.close()
+                return False
+            finally:
+                resp.close()
+        except Exception:
+            return False
+
     def _format_plex_track(self, idx: int, item: Dict[str, Any]) -> Dict[str, Any]:
         """Format a Plex audio track Metadata dict into our unified track schema."""
         dur_ms = int(item.get("duration") or 0)
@@ -650,6 +706,20 @@ class PlexClient:
         thumb_path = item.get("thumb") or item.get("parentThumb") or item.get("grandparentThumb") or ""
         rating_key = str(item.get("ratingKey") or "")
         audio_quality, quality_score = self._extract_audio_quality(item)
+
+        part_key = ""
+        audio_codec = ""
+        for m in item.get("Media") or []:
+            c = str(m.get("audioCodec") or m.get("container") or "").lower().strip()
+            if c and not audio_codec:
+                audio_codec = c
+            for p in m.get("Part") or []:
+                if p.get("key"):
+                    part_key = str(p["key"])
+                    audio_codec = c or audio_codec
+                    break
+            if part_key:
+                break
 
         return {
             "index": idx,
@@ -666,6 +736,8 @@ class PlexClient:
             "explicit": False,
             "audio_quality": audio_quality,
             "quality_score": quality_score,
+            "audio_codec": audio_codec,
+            "part_key": part_key,
             "isrc": None,
             "uri": f"plex:track:{rating_key}",
             "preview_url": f"/api/plex/stream/{rating_key}" if rating_key else None,
@@ -1325,14 +1397,31 @@ class PlexClient:
 
         best_hit: Optional[Dict[str, Any]] = None
         best_rank: Tuple[int, int, int, int] = (-1, -1, -1, -1)
+        ranked_candidates: List[Tuple[Tuple[int, int, int, int], Dict[str, Any]]] = []
+        part_access_cache: Dict[str, bool] = {}
 
-        # Evaluate ALL relevant candidate hits across queries so we never stop before finding a FLAC / higher-bitrate file!
+        def _pick_best_accessible() -> Tuple[Optional[Dict[str, Any]], Tuple[int, int, int, int]]:
+            ranked_candidates.sort(key=lambda pair: pair[0], reverse=True)
+            for cand_rank, cand_hit in ranked_candidates:
+                pk = str(cand_hit.get("part_key") or "")
+                if pk:
+                    if pk not in part_access_cache:
+                        part_access_cache[pk] = self._is_part_accessible(pk)
+                    if not part_access_cache[pk]:
+                        continue
+                winner = dict(cand_hit)
+                winner["match_type"] = "title_artist"
+                return winner, cand_rank
+            return None, (-1, -1, -1, -1)
+
+        # Evaluate ALL relevant candidate hits across queries so we never stop before finding a live FLAC / high-bitrate file!
         seen_hit_ids: Set[str] = set()
         for q_idx, q in enumerate(queries):
-            # Run fallback fragment queries if primary query returned <3 hits or no lossless match yet
-            if q_idx > 0 and best_rank[0] >= 4 and best_rank[3] >= 5000:
+            # Only skip fallback queries if we already verified an accessible exact lossless match on disk
+            if q_idx > 0 and best_hit is not None and best_rank[0] >= 4 and best_rank[3] >= 5000:
                 break
             hits = self.search_catalog(q, limit=60, title_only=True)
+            added_in_pass = False
             for hit in hits:
                 hid = str(hit.get("id") or "")
                 if hid in seen_hit_ids:
@@ -1404,10 +1493,11 @@ class PlexClient:
                 quality_score = int(hit.get("quality_score") or 0)
 
                 rank = (title_score, artist_score, edition_score, quality_score)
-                if rank > best_rank:
-                    best_rank = rank
-                    best_hit = dict(hit)
-                    best_hit["match_type"] = "title_artist"
+                ranked_candidates.append((rank, hit))
+                added_in_pass = True
+
+            if added_in_pass:
+                best_hit, best_rank = _pick_best_accessible()
 
         return best_hit
 
@@ -1442,7 +1532,7 @@ class PlexClient:
         """Fetch cover artwork bytes from Plex server so X-Plex-Token stays strictly server-side."""
         if not thumb_path or not thumb_path.startswith("/") or thumb_path.startswith("//") or ".." in thumb_path:
             raise PlexError("Invalid Plex thumbnail path.")
-        resp = self._request("GET", thumb_path)
+        resp = self._request("GET", thumb_path, headers={"Accept": "image/*,*/*;q=0.8"})
         content_type = resp.headers.get("Content-Type", "image/jpeg")
         return resp.content, content_type
 
@@ -1464,30 +1554,107 @@ class PlexClient:
             "artist": formatted["artist"],
             "album": formatted["album"],
             "album_image": formatted["album_image"],
+            "duration": formatted["duration"],
+            "duration_formatted": formatted["duration_formatted"],
             "preview_url": f"/api/plex/stream/{track_id}",
             "web_url": web_url,
         }
 
-    def open_track_stream(self, track_id: str, range_header: Optional[str] = None) -> requests.Response:
-        """Open a streaming response to the underlying audio file on the Plex Media Server."""
+    def open_track_stream(
+        self,
+        track_id: str,
+        range_header: Optional[str] = None,
+        _allow_fallback: bool = True,
+    ) -> requests.Response:
+        """
+        Open a streaming response to the underlying audio file on the Plex Media Server.
+        - Overrides Accept: */* for binary audio streaming and forwards HTTP Range headers.
+        - Transparently transcodes non-browser codecs (ALAC, WMA, APE, DSD, AIFF) to 320k MP3 via Plex.
+        - Auto-recovers stale/moved ghost entries (404 on disk) by resolving a live sibling copy in the library.
+        """
         meta_resp = self._request("GET", f"/library/metadata/{track_id}")
         items = meta_resp.json().get("MediaContainer", {}).get("Metadata", []) or []
         if not items:
             raise PlexError(f"Plex track '{track_id}' not found.")
 
-        media_list = items[0].get("Media") or []
-        part_key = None
-        for media in media_list:
-            parts = media.get("Part") or []
-            if parts and parts[0].get("key"):
-                part_key = parts[0]["key"]
-                break
+        item = items[0]
+        candidate_parts: List[Tuple[int, int, str, str]] = []
+        for m_idx, media in enumerate(item.get("Media") or []):
+            codec = str(media.get("audioCodec") or media.get("container") or "").lower().strip()
+            for p_idx, part in enumerate(media.get("Part") or []):
+                pk = part.get("key")
+                if pk:
+                    candidate_parts.append((m_idx, p_idx, str(pk), codec))
 
-        if not part_key:
-            raise PlexError("No playable audio stream part found on Plex server.")
-
-        headers: Dict[str, str] = {}
+        stream_headers: Dict[str, str] = {"Accept": "*/*"}
         if range_header:
-            headers["Range"] = range_header
+            stream_headers["Range"] = range_header
 
-        return self._request("GET", part_key, headers=headers, stream=True, timeout=30)
+        for m_idx, p_idx, part_key, codec in candidate_parts:
+            if codec in self._BROWSER_TRANSCODE_CODECS:
+                if not self._is_part_accessible(part_key):
+                    continue
+                transcode_params = {
+                    "path": f"/library/metadata/{track_id}",
+                    "mediaIndex": str(m_idx),
+                    "partIndex": str(p_idx),
+                    "protocol": "http",
+                    "directPlay": "0",
+                    "directStream": "0",
+                    "audioBoost": "100",
+                    "maxAudioBitrate": "320",
+                }
+                try:
+                    return self._request(
+                        "GET",
+                        "/music/:/transcode/universal/start.mp3",
+                        params=transcode_params,
+                        headers={"Accept": "*/*"},
+                        stream=True,
+                        timeout=30,
+                    )
+                except PlexError as e:
+                    logger.debug(f"Plex universal transcode fallback notice for {track_id}: {e}")
+
+            try:
+                resp = self._request("GET", part_key, headers=stream_headers, stream=True, timeout=30)
+                ext = os.path.splitext(part_key.split("?")[0])[1].lower()
+                ct = (resp.headers.get("Content-Type") or "").lower()
+                if (not ct or "octet-stream" in ct) and ext in self._AUDIO_MIME_BY_EXT:
+                    resp.headers["Content-Type"] = self._AUDIO_MIME_BY_EXT[ext]
+                return resp
+            except PlexError as e:
+                if "404" in str(e):
+                    continue
+                raise
+
+        # Auto-recover when playlist points to a stale ghost entry whose folder was moved on disk
+        if _allow_fallback:
+            formatted = self._format_plex_track(0, item)
+            artist_tries: List[Optional[str]] = []
+            primary_art = formatted.get("artist") or ""
+            if primary_art and primary_art != "Unknown Artist":
+                artist_tries.append(primary_art)
+            for ca in formatted.get("artist_candidates") or []:
+                if ca and ca not in artist_tries:
+                    artist_tries.append(ca)
+            if not artist_tries:
+                artist_tries.append(None)
+
+            for art in artist_tries:
+                live_hit = self.search_track(title=formatted.get("name"), artist=art)
+                if live_hit and str(live_hit.get("id")) != str(track_id):
+                    logger.info(
+                        f"Plex track {track_id} ('{formatted.get('name')}') returned 404 on disk; "
+                        f"auto-streaming live sibling {live_hit['id']} ({live_hit.get('audio_quality')})."
+                    )
+                    return self.open_track_stream(
+                        str(live_hit["id"]),
+                        range_header=range_header,
+                        _allow_fallback=False,
+                    )
+
+        title_disp = item.get("title") or track_id
+        raise PlexError(
+            f"Audio file for '{title_disp}' is unavailable on the Plex server (404 — file moved or deleted; empty Plex Library Trash to clean up stale entries)."
+        )

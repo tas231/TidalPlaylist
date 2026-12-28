@@ -29,7 +29,7 @@ from tidal_manager.spotify_client import SpotifyAuthError, SpotifyClient, Spotif
 
 app = FastAPI(
     title="TIDAL, Spotify & Plex Playlist Manager API",
-    version="1.7.0",
+    version="1.7.4",
     description="REST API for managing TIDAL, Spotify, and Plex playlists, moving/copying tracks within and across platforms, splitting, merging, duplicates cleaning, and catalog search.",
 )
 
@@ -481,6 +481,8 @@ def proxy_plex_audio_stream(track_id: str, request: Request):
         for h in ("Content-Range", "Accept-Ranges", "Content-Length"):
             if h in upstream.headers:
                 resp_headers[h] = upstream.headers[h]
+        if "Accept-Ranges" not in resp_headers:
+            resp_headers["Accept-Ranges"] = "bytes"
         media_type = upstream.headers.get("Content-Type", "audio/mpeg")
 
         def _stream_chunks():
@@ -498,7 +500,9 @@ def proxy_plex_audio_stream(track_id: str, request: Request):
             headers=resp_headers,
         )
     except Exception as e:
-        raise HTTPException(status_code=400, detail=str(e))
+        detail = str(e)
+        status = 404 if "404" in detail or "not found" in detail.lower() or "unavailable" in detail.lower() else 400
+        raise HTTPException(status_code=status, detail=detail)
 
 
 

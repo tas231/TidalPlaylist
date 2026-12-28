@@ -321,6 +321,112 @@ class TestPlexClient(unittest.TestCase):
         self.assertEqual(removed, 1)
         self.plex._request.assert_called_once_with("DELETE", "/playlists/501/items/72")
 
+    def test_search_track_skips_404_ghost_parts_and_picks_live_file(self):
+        self.plex.server_url = "http://127.0.0.1:32400"
+        self.plex.server_token = "tok-1"
+        self.plex.machine_id = "mach-1"
+
+        raw_items = [
+            {
+                "ratingKey": "ghost_flac",
+                "title": "White Christmas",
+                "grandparentTitle": "Bing Crosby",
+                "Media": [{"audioCodec": "flac", "Part": [{"key": "/library/parts/111/stale.flac"}]}],
+            },
+            {
+                "ratingKey": "live_ogg",
+                "title": "White Christmas",
+                "grandparentTitle": "Bing Crosby",
+                "Media": [{"audioCodec": "vorbis", "bitrate": 192, "Part": [{"key": "/library/parts/222/live.ogg"}]}],
+            },
+        ]
+        formatted = [self.plex._format_plex_track(i, it) for i, it in enumerate(raw_items)]
+        self.plex.search_catalog = MagicMock(return_value=formatted)
+        self.plex._is_part_accessible = MagicMock(
+            side_effect=lambda pk: pk == "/library/parts/222/live.ogg"
+        )
+
+        winner = self.plex.search_track(title="White Christmas", artist="Bing Crosby")
+        self.assertIsNotNone(winner)
+        self.assertEqual(winner["id"], "live_ogg")
+
+    def test_open_track_stream_auto_recovers_404_ghost_and_transcodes_alac(self):
+        self.plex.server_url = "http://127.0.0.1:32400"
+        self.plex.server_token = "tok-1"
+        self.plex.machine_id = "mach-1"
+
+        live_stream_resp = MagicMock(ok=True, status_code=206, headers={"Content-Type": "application/octet-stream"})
+
+        def fake_request(method, endpoint, **kwargs):
+            if endpoint == "/library/metadata/266975":
+                r = MagicMock(ok=True, status_code=200)
+                r.json.return_value = {
+                    "MediaContainer": {
+                        "Metadata": [{
+                            "ratingKey": "266975",
+                            "title": "White Christmas",
+                            "originalTitle": "Bing Crosby",
+                            "grandparentTitle": "Various Artists",
+                            "Media": [{"audioCodec": "aac", "Part": [{"key": "/library/parts/266975/moved.m4a"}]}],
+                        }]
+                    }
+                }
+                return r
+            if endpoint == "/library/parts/266975/moved.m4a":
+                raise PlexError("Plex item or playlist not found (404): /library/parts/266975/moved.m4a")
+            if endpoint == "/library/metadata/341215":
+                r = MagicMock(ok=True, status_code=200)
+                r.json.return_value = {
+                    "MediaContainer": {
+                        "Metadata": [{
+                            "ratingKey": "341215",
+                            "title": "White Christmas",
+                            "grandparentTitle": "Bing Crosby",
+                            "Media": [{"audioCodec": "flac", "Part": [{"key": "/library/parts/341215/live.flac"}]}],
+                        }]
+                    }
+                }
+                return r
+            if endpoint == "/library/parts/341215/live.flac":
+                self.assertEqual(kwargs.get("headers", {}).get("Accept"), "*/*")
+                self.assertEqual(kwargs.get("headers", {}).get("Range"), "bytes=0-1023")
+                return live_stream_resp
+            raise AssertionError(f"Unexpected endpoint: {endpoint}")
+
+        self.plex._request = MagicMock(side_effect=fake_request)
+        self.plex.search_track = MagicMock(return_value={"id": "341215", "name": "White Christmas", "audio_quality": "FLAC"})
+
+        resp = self.plex.open_track_stream("266975", range_header="bytes=0-1023")
+        self.assertIs(resp, live_stream_resp)
+        # Octet-stream Content-Type should be upgraded to audio/flac from extension
+        self.assertEqual(resp.headers["Content-Type"], "audio/flac")
+
+        # Also test non-browser ALAC triggers Plex universal audio transcode
+        transcode_resp = MagicMock(ok=True, status_code=200, headers={"Content-Type": "audio/mpeg"})
+
+        def fake_alac_request(method, endpoint, **kwargs):
+            if endpoint == "/library/metadata/888":
+                r = MagicMock(ok=True, status_code=200)
+                r.json.return_value = {
+                    "MediaContainer": {
+                        "Metadata": [{
+                            "ratingKey": "888",
+                            "title": "Lossless Apple",
+                            "grandparentTitle": "Artist",
+                            "Media": [{"audioCodec": "alac", "Part": [{"key": "/library/parts/888/file.m4a"}]}],
+                        }]
+                    }
+                }
+                return r
+            if endpoint == "/music/:/transcode/universal/start.mp3":
+                return transcode_resp
+            raise AssertionError(f"Unexpected ALAC endpoint: {endpoint}")
+
+        self.plex._request = MagicMock(side_effect=fake_alac_request)
+        self.plex._is_part_accessible = MagicMock(return_value=True)
+        resp_alac = self.plex.open_track_stream("888")
+        self.assertIs(resp_alac, transcode_resp)
+
 
 class TestPlexApiAndTransfers(unittest.TestCase):
     def setUp(self):

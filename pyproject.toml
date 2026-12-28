@@ -1,13 +1,13 @@
 [project]
 name = "tidal-playlist-manager"
-version = "1.7.3"
+version = "1.7.4"
 description = "Free, local Dual-Pane TIDAL, Spotify & Plex Playlist Manager (Web UI & CLI): Transfer playlists (TIDAL <-> Spotify <-> Plex), export & import CSV/JSON/M3U8, clean duplicates, and auto-split large playlists."
 readme = "README.md"
 license = "MIT"
 authors = [
     { name = "magicclue" }
 ]
-keywords = ["tidal", "spotify", "playlist", "manager", "music", "fastapi", "transfer"]
+keywords = ["tidal", "spotify", "plex", "plexamp", "playlist", "manager", "music", "fastapi", "transfer"]
 classifiers = [
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.9",

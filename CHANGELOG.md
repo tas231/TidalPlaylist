@@ -5,6 +5,18 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.7.4] - 2026-12-28
+
+### Fixed
+- **Plex Audio Playback & Stale Ghost-File Recovery**:
+  - **Live File Verification During Matching**: `PlexClient.search_track()` now verifies via a fast LAN `HEAD` probe (`_is_part_accessible`) that the top-ranked candidate's media file actually exists on disk, skipping stale/moved „ghost“ entries left behind when Plex Library Trash hasn't been emptied.
+  - **Automatic Playback Fallback for Moved Files**: When playing a track from an existing Plex playlist whose underlying `Part` path returns `404` on disk, `open_track_stream()` automatically resolves and streams a live sibling copy from the Plex library.
+  - **Binary Stream Headers, MIME Detection & Universal Transcode Fallback**: Audio and artwork proxy requests now override `Accept: */*` / `image/*`, forward HTTP `Range` / `Accept-Ranges: bytes` headers for seeking, infer accurate audio MIME types (`audio/flac`, `audio/ogg`, `audio/mp4`, `audio/mpeg`), and transparently fall back to Plex's universal audio transcoder (`/music/:/transcode/universal/start.mp3`) for non-browser codecs (`ALAC`, `WMA`, `APE`, `AIFF`, `DSD`, `AC3`, `DTS`).
+- **Web UI Audio Preview Player Bar**:
+  - Reset duration, current time, and progress bar immediately when switching tracks so previous track durations never linger.
+  - Scoped active track playback state by platform (`tidal:ID`, `spotify:ID`, `plex:ID`) and added `error` / `ended` listeners so failed streams cleanly reset Play/Pause state and show an actionable notification.
+  - Updated external link label dynamically to **`Open in Plex ↗`**, **`Open in Spotify ↗`**, or **`Open in TIDAL ↗`**.
+
 ## [1.7.3] - 2026-12-28
 
 ### Fixed

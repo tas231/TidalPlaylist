@@ -1222,7 +1222,8 @@ function renderTracksList(paneKey) {
   pState.filteredTracks.forEach((t, displayIdx) => {
     const isSelected = pState.selectedIndices.has(t.index);
     const isDup = pState.duplicateIndices.has(t.index);
-    const isPlaying = state.audioPlayer.activeTrackId === String(t.id) && state.audioPlayer.isPlaying;
+    const trackKey = `${pState.platform}:${t.id}`;
+    const isPlaying = state.audioPlayer.activeTrackId === trackKey && state.audioPlayer.isPlaying;
     const rowNum = pState.sortBy === "original" ? (t.index + 1) : (displayIdx + 1);
 
     const row = document.createElement("div");
@@ -1235,7 +1236,7 @@ function renderTracksList(paneKey) {
       <span class="drag-grip" title="Drag to reorder or transfer">⋮⋮</span>
       <input type="checkbox" ${isSelected ? "checked" : ""} class="track-checkbox">
       <span class="track-idx">${rowNum}</span>
-      <div class="thumb-wrap ${isPlaying ? "playing" : ""}" data-track-id="${t.id}" title="Play preview">
+      <div class="thumb-wrap ${isPlaying ? "playing" : ""}" data-track-id="${trackKey}" title="Play preview">
         <img src="${t.album_image || ''}" class="track-thumb" onerror="this.style.display='none'">
         <div class="play-overlay">
           ${isPlaying ? '⏸' : '▶'}
@@ -2357,30 +2358,41 @@ async function handleShufflePlaylist(paneKey) {
 
 async function playTrackPreview(trackId, platform = "tidal", trackObj = null) {
   const trackKey = `${platform}:${trackId}`;
-  // If already playing this track, toggle pause/play
-  if (state.audioPlayer.activeTrackId === trackKey || state.audioPlayer.activeTrackId === String(trackId)) {
+  // If already loaded cleanly without media error, toggle pause/play
+  if (
+    state.audioPlayer.activeTrackId === trackKey &&
+    !el.nativeAudio.error &&
+    el.nativeAudio.getAttribute("src")
+  ) {
     if (state.audioPlayer.isPlaying) {
       el.nativeAudio.pause();
       state.audioPlayer.isPlaying = false;
       updateAudioPlayerUI();
       renderActiveTrackPlayingState();
     } else {
-      el.nativeAudio.play();
-      state.audioPlayer.isPlaying = true;
-      updateAudioPlayerUI();
-      renderActiveTrackPlayingState();
+      el.nativeAudio.play().then(() => {
+        state.audioPlayer.isPlaying = true;
+        updateAudioPlayerUI();
+        renderActiveTrackPlayingState();
+      }).catch((err) => {
+        state.audioPlayer.isPlaying = false;
+        updateAudioPlayerUI();
+        renderActiveTrackPlayingState();
+        showToast(`Audio playback failed: ${err.message || "stream unavailable"}`, "error");
+      });
     }
     return;
   }
 
   try {
-    showToast("Loading audio preview...", "info", 1500);
+    showToast(platform === "plex" ? "Starting Plex audio stream..." : "Loading audio preview...", "info", 1500);
     let data;
     if (platform === "spotify") {
       data = {
         name: trackObj?.name || "Spotify Track",
         artist: trackObj?.artist || "",
         album_image: trackObj?.album_image || "",
+        duration_formatted: trackObj?.duration_formatted || "0:00",
         preview_url: trackObj?.preview_url || null,
         web_url: `https://open.spotify.com/track/${trackId}`,
       };
@@ -2390,29 +2402,57 @@ async function playTrackPreview(trackId, platform = "tidal", trackObj = null) {
       data = await api(`/api/tracks/${trackId}/preview`);
     }
 
-    state.audioPlayer.activeTrackId = String(trackId);
+    const platformNames = { tidal: "TIDAL", spotify: "Spotify", plex: "Plex" };
+    const openLabel = `Open in ${platformNames[platform] || "TIDAL"} ↗`;
+
+    // Stop any previous stream and reset progress/duration immediately so stale times never linger
+    el.nativeAudio.pause();
+    state.audioPlayer.isPlaying = false;
+    state.audioPlayer.activeTrackId = trackKey;
+    state.audioPlayer.activePlatform = platform;
+
+    el.audioCurrentTime.textContent = "0:00";
+    el.audioDurationTime.textContent = data.duration_formatted || trackObj?.duration_formatted || "0:00";
+    el.audioProgressFill.style.width = "0%";
+
     el.audioTrackName.textContent = data.name || "Track";
     el.audioArtistName.textContent = data.artist || "";
     el.audioThumb.src = data.album_image || "";
-    el.audioOpenTidal.href = data.web_url;
+    el.audioOpenTidal.textContent = openLabel;
+    el.audioOpenTidal.href = data.web_url || "#";
     el.audioPreviewBar.classList.remove("hidden");
+    updateAudioPlayerUI();
+    renderActiveTrackPlayingState();
 
     if (data.preview_url) {
       el.nativeAudio.src = data.preview_url;
+      el.nativeAudio.load();
       el.nativeAudio.play().then(() => {
         state.audioPlayer.isPlaying = true;
         updateAudioPlayerUI();
         renderActiveTrackPlayingState();
       }).catch((e) => {
-        console.warn("Autoplay prevented:", e);
+        console.warn("Audio playback start error:", e);
         state.audioPlayer.isPlaying = false;
         updateAudioPlayerUI();
+        renderActiveTrackPlayingState();
+        if (e && e.name === "NotAllowedError") {
+          showToast("Click the Play button in the bottom bar to start audio.", "info");
+        } else {
+          showToast(
+            platform === "plex"
+              ? "Plex audio stream could not be played (file missing or unsupported format on server)."
+              : `Audio preview unavailable. Use '${openLabel}' to listen.`,
+            "error"
+          );
+        }
       });
     } else {
-      // Stream URL not directly available via API token; open TIDAL web player
-      showToast("Direct audio preview restricted for this track. Use 'Open in TIDAL' to listen.", "info");
+      el.nativeAudio.removeAttribute("src");
+      showToast(`Direct audio preview restricted for this track. Use '${openLabel}' to listen.`, "info");
       state.audioPlayer.isPlaying = false;
       updateAudioPlayerUI();
+      renderActiveTrackPlayingState();
     }
   } catch (err) {
     showToast(`Could not load preview: ${err.message}`, "error");
@@ -2443,8 +2483,13 @@ function setupAudioPlayerEvents() {
   el.btnAudioPlay.addEventListener("click", () => {
     if (state.audioPlayer.isPlaying) {
       el.nativeAudio.pause();
-    } else {
-      el.nativeAudio.play();
+    } else if (el.nativeAudio.getAttribute("src")) {
+      el.nativeAudio.play().catch((e) => {
+        state.audioPlayer.isPlaying = false;
+        updateAudioPlayerUI();
+        renderActiveTrackPlayingState();
+        showToast("Audio stream could not be played.", "error");
+      });
     }
   });
 
@@ -2455,6 +2500,20 @@ function setupAudioPlayerEvents() {
   });
 
   el.nativeAudio.addEventListener("pause", () => {
+    state.audioPlayer.isPlaying = false;
+    updateAudioPlayerUI();
+    renderActiveTrackPlayingState();
+  });
+
+  el.nativeAudio.addEventListener("ended", () => {
+    state.audioPlayer.isPlaying = false;
+    el.audioProgressFill.style.width = "100%";
+    updateAudioPlayerUI();
+    renderActiveTrackPlayingState();
+  });
+
+  el.nativeAudio.addEventListener("error", () => {
+    if (!el.nativeAudio.getAttribute("src")) return;
     state.audioPlayer.isPlaying = false;
     updateAudioPlayerUI();
     renderActiveTrackPlayingState();
@@ -2491,7 +2550,8 @@ function setupAudioPlayerEvents() {
 
   el.btnAudioClose.addEventListener("click", () => {
     el.nativeAudio.pause();
-    el.nativeAudio.src = "";
+    el.nativeAudio.removeAttribute("src");
+    el.nativeAudio.load();
     state.audioPlayer.activeTrackId = null;
     state.audioPlayer.isPlaying = false;
     el.audioPreviewBar.classList.add("hidden");
@@ -2560,7 +2620,7 @@ function renderSearchResults(tracks) {
 
     row.innerHTML = `
       <div class="search-track-info">
-        <div class="thumb-wrap" data-track-id="${t.id}" title="Preview audio">
+        <div class="thumb-wrap" data-track-id="tidal:${t.id}" title="Preview audio">
           <img src="${t.album_image || ''}" class="track-thumb" onerror="this.style.display='none'">
           <div class="play-overlay">▶</div>
         </div>
