@@ -182,11 +182,78 @@ class TestPlexClient(unittest.TestCase):
 
         # Verify 404 HTML response is sanitized without raw <html> tags
         resp_404 = MagicMock(ok=False, status_code=404, text="<html><head><title>Not Found</title></head><body><h1>404 Not Found</h1></body></html>")
-        self.plex.http.request = MagicMock(return_value=resp_404)
+        self.plex._get_http_session().request = MagicMock(return_value=resp_404)
         with self.assertRaises(PlexError) as ctx:
             self.plex._request("GET", "/playlists/bad-uuid")
         self.assertNotIn("<html>", str(ctx.exception))
         self.assertIn("404", str(ctx.exception))
+
+        # Verify path traversal / protocol-relative URL guard on fetch_thumb_bytes
+        for bad_path in ["//evil.com/img.jpg", "/playlists/../secret", "http://evil.com/a.jpg"]:
+            with self.assertRaises(PlexError):
+                self.plex.fetch_thumb_bytes(bad_path)
+
+    def test_artist_resolution_without_original_title_and_tope_and_filename_fallback(self):
+        self.plex.server_url = "http://127.0.0.1:32400"
+        self.plex.server_token = "tok-1"
+        self.plex.machine_id = "mach-1"
+
+        # Case 1: Normal album track — originalTitle is None, only grandparentTitle (Artist/AlbumArtist), parentTitle (Album), title, year
+        t_normal = self.plex._format_plex_track(0, {
+            "ratingKey": "10",
+            "title": "Hotel California",
+            "originalTitle": None,
+            "grandparentTitle": "Eagles",
+            "parentTitle": "Hotel California",
+            "year": 1976,
+            "Media": [{"audioCodec": "flac", "bitrate": 950}],
+        })
+        self.assertEqual(t_normal["artist"], "Eagles")
+        self.assertEqual(t_normal["year"], 1976)
+
+        # Case 2: Both originalTitle and grandparentTitle missing — parentTitle (Album) must NOT leak into artist!
+        t_untagged = self.plex._format_plex_track(1, {
+            "ratingKey": "11",
+            "title": "Mystery Track",
+            "originalTitle": None,
+            "grandparentTitle": None,
+            "parentTitle": "Some Album Name",
+        })
+        self.assertEqual(t_untagged["artist"], "Unknown Artist")
+
+        # Case 3: Cover album where ID3 TOPE populated originalTitle ("Irving Berlin") while Album Artist is "Michael Bublé"
+        t_tope = self.plex._format_plex_track(2, {
+            "ratingKey": "12",
+            "title": "White Christmas",
+            "originalTitle": "Irving Berlin",
+            "grandparentTitle": "Michael Bublé",
+            "parentTitle": "Christmas",
+            "parentYear": 2011,
+            "Media": [{"audioCodec": "flac", "bitrate": None}],
+        })
+        self.assertIn("Michael Bublé", t_tope["artist_candidates"])
+        self.assertEqual(t_tope["year"], 2011)
+
+        # Case 4: Various Artists compilation with empty originalTitle, artist only in filename
+        t_va_file = self.plex._format_plex_track(3, {
+            "ratingKey": "13",
+            "title": "Jingle Bell Rock",
+            "originalTitle": "",
+            "grandparentTitle": "Various Artists",
+            "parentTitle": "Xmas Hits",
+            "Media": [{"audioCodec": "flac", "Part": [{"file": "/share/Music/Xmas/04 - Bobby Helms - Jingle Bell Rock.flac"}]}],
+        })
+        self.assertEqual(t_va_file["artist"], "Bobby Helms")
+
+        # Verify search_track matches both Michael Bublé (via grandparentTitle candidate) and Bobby Helms (via filename candidate)!
+        self.plex.search_catalog = MagicMock(return_value=[t_tope, t_va_file])
+        hit_buble = self.plex.search_track(title="White Christmas", artist="Michael Buble")
+        self.assertIsNotNone(hit_buble)
+        self.assertEqual(hit_buble["id"], "12")
+
+        hit_helms = self.plex.search_track(title="Jingle Bell Rock", artist="Bobby Helms")
+        self.assertIsNotNone(hit_helms)
+        self.assertEqual(hit_helms["id"], "13")
 
     def test_search_track_prefers_highest_audio_quality_and_handles_radio_edition(self):
         self.plex.server_url = "http://127.0.0.1:32400"

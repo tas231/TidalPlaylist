@@ -10,6 +10,7 @@ import math
 import os
 import random
 import re
+import threading
 import unicodedata
 import urllib.parse
 import uuid
@@ -52,9 +53,17 @@ class PlexClient:
         self.user_info: Optional[Dict[str, Any]] = None
         self.servers: List[Dict[str, Any]] = []
         self._pending_pin: Optional[Dict[str, Any]] = None
-        self.http = requests.Session()
+        self._thread_local = threading.local()
 
         self.load_session()
+
+    def _get_http_session(self) -> requests.Session:
+        """Return a thread-local requests.Session so parallel batch workers safely reuse TCP Keep-Alive connections."""
+        sess = getattr(self._thread_local, "session", None)
+        if sess is None:
+            sess = requests.Session()
+            self._thread_local.session = sess
+        return sess
 
     # -------------------------------------------------------------------------
     # Session Persistence & Headers
@@ -459,7 +468,7 @@ class PlexClient:
         full_headers = {**self._plex_headers(), **headers}
         timeout = kwargs.pop("timeout", 15)
 
-        resp = self.http.request(method, url, headers=full_headers, timeout=timeout, **kwargs)
+        resp = self._get_http_session().request(method, url, headers=full_headers, timeout=timeout, **kwargs)
         if resp.status_code == 401:
             raise PlexAuthError("Plex session unauthorized (401). Please reconnect your Plex server.")
         if resp.status_code == 404:
@@ -557,6 +566,77 @@ class PlexClient:
 
         return best_label, max(0, best_score)
 
+    _GENERIC_ALBUM_ARTISTS = {
+        "various artists",
+        "various",
+        "va",
+        "v.a.",
+        "verschiedene künstler",
+        "verschiedene kuenstler",
+        "diverse",
+        "diverse interpreten",
+        "sampler",
+        "soundtrack",
+        "original soundtrack",
+        "original motion picture soundtrack",
+        "ost",
+        "unknown artist",
+        "[unknown artist]",
+    }
+
+    def _extract_filename_artist(self, item: Dict[str, Any], track_title: str) -> str:
+        """Fallback: extract artist from '01 - Artist - Title.flac' when tags lack track artist on compilations."""
+        try:
+            media_list = item.get("Media") or []
+            for m in media_list:
+                for p in m.get("Part") or []:
+                    fpath = p.get("file") or ""
+                    if not fpath:
+                        continue
+                    stem = os.path.splitext(os.path.basename(fpath))[0].strip()
+                    # Strip leading track/disc numbers like "01 - ", "1-04. ", "05_"
+                    stem = re.sub(r"^\d{1,2}(?:[-.]\d{1,3})?\s*[-._\s]\s*", "", stem).strip()
+                    if " - " in stem:
+                        left, right = [x.strip() for x in stem.split(" - ", 1)]
+                        if left and right and left.lower() != (track_title or "").strip().lower():
+                            return left
+        except Exception:
+            pass
+        return ""
+
+    def _resolve_plex_artists(self, item: Dict[str, Any]) -> Tuple[str, List[str]]:
+        """
+        Resolve display artist and all searchable artist candidates from Plex track metadata.
+        Note:
+        - `originalTitle` is often empty on standard albums (where `grandparentTitle` holds Artist / Album Artist),
+          or on cover albums may hold ID3 TOPE (original songwriter/performer) while `grandparentTitle` is the actual artist.
+        - On Various Artists compilations, `grandparentTitle` is 'Various Artists' and `originalTitle` (or filename) holds Track Artist.
+        - Never fall back artist to `parentTitle` (which is the Album title!).
+        """
+        orig_artist = str(item.get("originalTitle") or "").strip()
+        album_artist = str(item.get("grandparentTitle") or "").strip()
+        track_title = str(item.get("title") or "").strip()
+
+        is_generic_album_artist = (not album_artist) or (album_artist.lower() in self._GENERIC_ALBUM_ARTISTS)
+        file_artist = ""
+        if not orig_artist and is_generic_album_artist:
+            file_artist = self._extract_filename_artist(item, track_title)
+
+        if is_generic_album_artist:
+            display_artist = orig_artist or file_artist or album_artist or "Unknown Artist"
+        elif not orig_artist:
+            display_artist = album_artist
+        else:
+            # Both orig_artist and album_artist are real artist names
+            display_artist = orig_artist
+
+        candidates: List[str] = []
+        for cand in (orig_artist, album_artist, file_artist):
+            if cand and cand.lower() not in self._GENERIC_ALBUM_ARTISTS and cand not in candidates:
+                candidates.append(cand)
+
+        return display_artist, candidates
+
     def _format_plex_track(self, idx: int, item: Dict[str, Any]) -> Dict[str, Any]:
         """Format a Plex audio track Metadata dict into our unified track schema."""
         dur_ms = int(item.get("duration") or 0)
@@ -564,14 +644,9 @@ class PlexClient:
         mins = dur_sec // 60
         secs = dur_sec % 60
 
-        # originalTitle stores track artist on Various Artists / compilation albums
-        artist_name = (
-            item.get("originalTitle")
-            or item.get("grandparentTitle")
-            or item.get("parentTitle")
-            or "Unknown Artist"
-        )
+        artist_name, artist_candidates = self._resolve_plex_artists(item)
         album_name = item.get("parentTitle") or ""
+        year_val = item.get("year") or item.get("parentYear")
         thumb_path = item.get("thumb") or item.get("parentThumb") or item.get("grandparentThumb") or ""
         rating_key = str(item.get("ratingKey") or "")
         audio_quality, quality_score = self._extract_audio_quality(item)
@@ -582,7 +657,9 @@ class PlexClient:
             "playlist_item_id": item.get("playlistItemID"),
             "name": item.get("title") or "Unknown Title",
             "artist": artist_name,
+            "artist_candidates": artist_candidates,
             "album": album_name,
+            "year": int(year_val) if str(year_val or "").isdigit() else None,
             "album_image": self._thumb_proxy_url(thumb_path),
             "duration": dur_sec,
             "duration_formatted": f"{mins}:{secs:02d}",
@@ -1264,10 +1341,19 @@ class PlexClient:
 
                 raw_hit_name = hit.get("name") or ""
                 h_title = self._normalize_string(raw_hit_name)
-                h_artist_raw = self._normalize_string(hit.get("artist") or "")
-                h_artist = self._strip_leading_the(h_artist_raw)
                 if not h_title:
                     continue
+
+                # Gather ALL normalized artist fields for this Plex item (originalTitle, grandparentTitle/AlbumArtist, filename)
+                raw_cand_artists = list(hit.get("artist_candidates") or [])
+                if hit.get("artist") and hit["artist"] not in raw_cand_artists:
+                    raw_cand_artists.append(hit["artist"])
+
+                norm_hit_artists: List[Tuple[str, str]] = []
+                for ca in raw_cand_artists:
+                    nca = self._normalize_string(ca)
+                    if nca and nca not in self._GENERIC_ALBUM_ARTISTS:
+                        norm_hit_artists.append((nca, self._strip_leading_the(nca)))
 
                 # 1. Base Title Similarity (2..4)
                 if h_title == norm_target_title:
@@ -1282,17 +1368,18 @@ class PlexClient:
                 else:
                     continue
 
-                # 2. Artist Similarity (1..4; 0 = rejected to avoid wrong cover bands!)
+                # 2. Artist Similarity across Artist, Album Artist, and Filename (1..4; 0 = rejected!)
                 artist_score = 0
                 if norm_target_artists:
                     for ta in norm_target_artists:
                         if not ta:
                             continue
-                        if ta == h_artist or ta == h_artist_raw:
-                            artist_score = max(artist_score, 4)
-                        elif len(ta) >= 3 and (ta in h_artist or (len(h_artist) >= 3 and h_artist in ta)):
-                            artist_score = max(artist_score, 3)
-                        elif len(ta) >= 4 and ta in h_title:
+                        for h_raw, h_stripped in norm_hit_artists:
+                            if ta == h_stripped or ta == h_raw:
+                                artist_score = max(artist_score, 4)
+                            elif len(ta) >= 3 and (ta in h_stripped or (len(h_stripped) >= 3 and h_stripped in ta)):
+                                artist_score = max(artist_score, 3)
+                        if artist_score < 2 and len(ta) >= 4 and ta in h_title:
                             artist_score = max(artist_score, 2)
                     if artist_score == 0:
                         continue
@@ -1353,7 +1440,7 @@ class PlexClient:
 
     def fetch_thumb_bytes(self, thumb_path: str) -> Tuple[bytes, str]:
         """Fetch cover artwork bytes from Plex server so X-Plex-Token stays strictly server-side."""
-        if not thumb_path or not thumb_path.startswith("/"):
+        if not thumb_path or not thumb_path.startswith("/") or thumb_path.startswith("//") or ".." in thumb_path:
             raise PlexError("Invalid Plex thumbnail path.")
         resp = self._request("GET", thumb_path)
         content_type = resp.headers.get("Content-Type", "image/jpeg")

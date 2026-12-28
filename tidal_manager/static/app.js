@@ -2250,16 +2250,30 @@ async function submitImportPlaylist() {
 // 3. Merge & Shuffle
 // ============================================================================
 
-function openMergeModal() {
-  if (state.playlists.length < 2) {
-    showToast("You need at least 2 playlists to merge", "info");
+async function openMergeModal() {
+  let tidalPlaylists = [];
+  if (state.paneA.platform === "tidal" && state.paneA.playlists?.length) {
+    tidalPlaylists = state.paneA.playlists;
+  } else if (state.paneB.platform === "tidal" && state.paneB.playlists?.length) {
+    tidalPlaylists = state.paneB.playlists;
+  } else {
+    try {
+      tidalPlaylists = await api("/api/tidal/playlists");
+    } catch (err) {
+      showToast(`Could not load playlists for merge: ${err.message}`, "error");
+      return;
+    }
+  }
+
+  if (tidalPlaylists.length < 2) {
+    showToast("You need at least 2 TIDAL playlists to merge", "info");
     return;
   }
 
   el.mergeTargetTitle.value = "Merged Playlist";
   el.mergePlaylistChecklist.innerHTML = "";
 
-  state.playlists.forEach((pl) => {
+  tidalPlaylists.forEach((pl) => {
     const item = document.createElement("label");
     item.className = "checklist-item";
     item.innerHTML = `
@@ -2300,8 +2314,13 @@ async function submitMergePlaylists() {
     showToast(`Created merged playlist '${res.title}' with ${res.total_tracks} tracks!`, "success");
     closeModal(el.modalMerge);
     await loadPlaylists();
-    el.selectB.value = res.merged_playlist_id;
-    await loadPlaylistDetails("paneB", res.merged_playlist_id);
+    if (state.paneB.platform === "tidal") {
+      el.selectB.value = res.merged_playlist_id;
+      await loadPlaylistDetails("paneB", res.merged_playlist_id);
+    } else if (state.paneA.platform === "tidal") {
+      el.selectA.value = res.merged_playlist_id;
+      await loadPlaylistDetails("paneA", res.merged_playlist_id);
+    }
   } catch (err) {
     showToast(`Merge failed: ${err.message}`, "error");
   }
@@ -2549,6 +2568,7 @@ function renderSearchResults(tracks) {
           <div class="track-name-row">
             <span class="track-name">${escapeHtml(t.name)}</span>
             ${t.explicit ? '<span class="badge-explicit">E</span>' : ""}
+            ${formatQualityBadgeHtml(t.audio_quality)}
           </div>
           <span class="track-meta">${escapeHtml(t.artist)} • ${escapeHtml(t.album)}</span>
         </div>
@@ -2561,7 +2581,7 @@ function renderSearchResults(tracks) {
     `;
 
     // Preview
-    row.querySelector(".thumb-wrap").addEventListener("click", () => playTrackPreview(t.id));
+    row.querySelector(".thumb-wrap").addEventListener("click", () => playTrackPreview(t.id, "tidal", t));
 
     // Add to Pane A
     row.querySelector(".btn-add-pane-a").addEventListener("click", async () => {
@@ -2569,7 +2589,7 @@ function renderSearchResults(tracks) {
         showToast("Select a playlist in Panel A first", "error");
         return;
       }
-      await addSingleTrackToPlaylist("paneA", state.paneA.playlistId, t.id, t.name);
+      await addSingleTrackToPlaylist("paneA", state.paneA.playlistId, t);
     });
 
     // Add to Pane B
@@ -2578,24 +2598,26 @@ function renderSearchResults(tracks) {
         showToast("Select a playlist in Panel B first", "error");
         return;
       }
-      await addSingleTrackToPlaylist("paneB", state.paneB.playlistId, t.id, t.name);
+      await addSingleTrackToPlaylist("paneB", state.paneB.playlistId, t);
     });
 
     el.searchResultsList.appendChild(row);
   });
 }
 
-async function addSingleTrackToPlaylist(paneKey, playlistId, trackId, trackName) {
+async function addSingleTrackToPlaylist(paneKey, playlistId, track) {
+  const platform = state[paneKey].platform || "tidal";
   try {
-    await api(`/api/playlists/copy`, {
+    await api(`/api/${platform}/playlists/${playlistId}/add-matched`, {
       method: "POST",
       body: JSON.stringify({
-        from_id: playlistId,
-        to_id: playlistId,
-        track_ids: [String(trackId)],
+        track_id: platform === "tidal" ? String(track.id) : null,
+        title: track.name,
+        artist: track.artist || "",
+        isrc: track.isrc || null,
       }),
     });
-    showToast(`Added '${trackName}' to playlist!`, "success");
+    showToast(`Added '${track.name}' to ${platform.toUpperCase()} playlist!`, "success");
     await loadPlaylistDetails(paneKey, playlistId);
     await refreshDropdownCounts();
   } catch (err) {

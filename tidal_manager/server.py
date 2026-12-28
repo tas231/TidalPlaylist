@@ -148,6 +148,13 @@ class CleanDuplicatesRequest(BaseModel):
 
 
 
+class AddMatchedTrackRequest(BaseModel):
+    track_id: Optional[str] = Field(None, description="Direct track ID if already on same platform")
+    title: str = Field(..., min_length=1, description="Track title")
+    artist: Optional[str] = Field("", description="Track artist")
+    isrc: Optional[str] = Field(None, description="Optional 12-char ISRC")
+
+
 class UniversalTransferRequest(BaseModel):
     from_platform: str = Field(..., description="'tidal', 'spotify', or 'plex'")
     to_platform: str = Field(..., description="'tidal', 'spotify', or 'plex'")
@@ -475,8 +482,17 @@ def proxy_plex_audio_stream(track_id: str, request: Request):
             if h in upstream.headers:
                 resp_headers[h] = upstream.headers[h]
         media_type = upstream.headers.get("Content-Type", "audio/mpeg")
+
+        def _stream_chunks():
+            try:
+                for chunk in upstream.iter_content(chunk_size=65536):
+                    if chunk:
+                        yield chunk
+            finally:
+                upstream.close()
+
         return StreamingResponse(
-            upstream.iter_content(chunk_size=65536),
+            _stream_chunks(),
             status_code=upstream.status_code,
             media_type=media_type,
             headers=resp_headers,
@@ -1120,6 +1136,35 @@ def sort_platform_playlist(platform: str, playlist_id: str, payload: SortPlaylis
         raise HTTPException(status_code=400, detail=str(e))
 
 
+@app.post("/api/{platform}/playlists/{playlist_id}/add-matched")
+def add_matched_track_to_platform_playlist(platform: str, playlist_id: str, payload: AddMatchedTrackRequest):
+    """Match and add a single track (e.g. from Cmd+K catalog search) into a TIDAL, Spotify, or Plex playlist."""
+    p = platform.lower().strip()
+    target_client = get_platform_client(p)
+    try:
+        if p == "tidal" and payload.track_id:
+            target_client.add_tracks(playlist_id, [str(payload.track_id)], allow_duplicates=True)
+            return {"success": True, "matched_name": payload.title}
+
+        m = target_client.search_track(
+            isrc=payload.isrc,
+            title=payload.title,
+            artist=payload.artist,
+        )
+        if not m:
+            raise HTTPException(
+                status_code=404,
+                detail=f"Could not find '{payload.title} - {payload.artist}' on {p.upper()}.",
+            )
+        ref = m["uri"] if p == "spotify" else str(m["id"])
+        target_client.add_tracks(playlist_id, [ref])
+        return {"success": True, "matched_name": m.get("name") or payload.title}
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
 @app.get("/api/{platform}/tracks/{track_id}/preview")
 def get_platform_track_preview(platform: str, track_id: str):
     """Get audio preview / stream URL for TIDAL or Plex track."""
@@ -1223,15 +1268,33 @@ def _import_playlist_to_external_platform(platform: str, payload: ImportPlaylist
 
     matched_refs: List[str] = []
     unmatched: List[str] = []
-    for c in candidates:
+
+    to_search_indices: List[int] = []
+    to_search_items: List[Dict[str, Any]] = []
+    resolved_by_idx: Dict[int, Optional[Dict[str, Any]]] = {}
+
+    for idx, c in enumerate(candidates):
+        if c["id"]:
+            continue
+        to_search_indices.append(idx)
+        to_search_items.append({"isrc": c["isrc"] or None, "title": c["title"] or None, "artist": c["artist"] or None})
+
+    if to_search_items:
+        if hasattr(target_client, "search_tracks_batch") and len(to_search_items) > 1:
+            batch_hits = target_client.search_tracks_batch(to_search_items)
+        else:
+            batch_hits = [
+                target_client.search_track(isrc=it["isrc"], title=it["title"], artist=it["artist"])
+                for it in to_search_items
+            ]
+        for idx, hit in zip(to_search_indices, batch_hits):
+            resolved_by_idx[idx] = hit
+
+    for idx, c in enumerate(candidates):
         if c["id"]:
             matched_refs.append(f"spotify:track:{c['id']}" if platform == "spotify" else c["id"])
             continue
-        m = target_client.search_track(
-            isrc=c["isrc"] or None,
-            title=c["title"] or None,
-            artist=c["artist"] or None,
-        )
+        m = resolved_by_idx.get(idx)
         if m:
             matched_refs.append(m["uri"] if platform == "spotify" else str(m["id"]))
         else:

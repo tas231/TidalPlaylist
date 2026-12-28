@@ -5,6 +5,20 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.7.3] - 2026-12-28
+
+### Fixed
+- **Multi-Field Plex Artist, Album Artist, Filename & Year Resolution**:
+  - Handled missing/empty `originalTitle` gracefully and prevented `parentTitle` (Album name) from ever being used as a fallback Artist.
+  - Evaluated **all** artist fields simultaneously during track matching (`originalTitle`, `grandparentTitle` / Album Artist, and `"01 - Artist - Title.flac"` filename fallback on *Various Artists* / *Soundtrack* compilations when `originalTitle` is empty), so cover albums with ID3 `TOPE` tags and untagged compilation singles both match reliably.
+  - Extracted track/album release `year` (`year` / `parentYear`) in Plex track metadata.
+- **Thread-Safety, Resource Cleanup & UI Fixes from Code Review**:
+  - Replaced shared `requests.Session` with `threading.local()` per-worker HTTP sessions in `PlexClient` for 100% thread-safe TCP Keep-Alive pooling during parallel batch matching.
+  - Enabled parallel `search_tracks_batch` during CSV/JSON/M3U imports into Plex.
+  - Fixed the `🔀 Merge` modal in the Web UI (which previously read an unpopulated `state.playlists` array).
+  - Enabled `+ Panel A` / `+ Panel B` in global `Cmd+K` catalog search to match and add tracks directly into open **Plex** or **Spotify** playlists as well as TIDAL (`/api/{platform}/playlists/{id}/add-matched`).
+  - Added proper `upstream.close()` cleanup on Plex audio preview streaming generators and tightened thumbnail path traversal guards.
+
 ## [1.7.2] - 2026-12-28
 
 ### Added
