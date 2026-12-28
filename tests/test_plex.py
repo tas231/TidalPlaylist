@@ -188,6 +188,32 @@ class TestPlexClient(unittest.TestCase):
         self.assertNotIn("<html>", str(ctx.exception))
         self.assertIn("404", str(ctx.exception))
 
+    def test_search_track_prefers_highest_audio_quality_and_handles_radio_edition(self):
+        self.plex.server_url = "http://127.0.0.1:32400"
+        self.plex.server_token = "tok-1"
+        self.plex.machine_id = "mach-1"
+
+        # Multiple copies of the same song: 128k MP3, 192k MP3, 192k OGG, and FLAC (with bitrate=None as Plex often omits bitrate on FLAC)
+        raw_items = [
+            {"ratingKey": "1", "title": "Last Christmas", "grandparentTitle": "Wham!", "Media": [{"audioCodec": "mp3", "bitrate": 128}]},
+            {"ratingKey": "2", "title": "Last Christmas (Live)", "grandparentTitle": "Wham!", "Media": [{"audioCodec": "flac", "bitrate": None}]},
+            {"ratingKey": "3", "title": "Last Christmas", "grandparentTitle": "Wham!", "Media": [{"audioCodec": "mp3", "bitrate": 192}]},
+            {"ratingKey": "4", "title": "Last Christmas (Remastered)", "grandparentTitle": "Wham!", "Media": [{"audioCodec": "flac", "bitrate": None}]},
+        ]
+        formatted_candidates = [self.plex._format_plex_track(i, it) for i, it in enumerate(raw_items)]
+        self.plex.search_catalog = MagicMock(return_value=formatted_candidates)
+
+        # Querying with "(Radio Edition)" and accented/varied spelling should match studio/remaster FLAC ("4") over 128k/192k MP3 AND over "(Live)"!
+        best = self.plex.search_track(title="Last Christmas (Radio Edition)", artist="Wham!")
+        self.assertIsNotNone(best)
+        self.assertEqual(best["id"], "4")
+        self.assertEqual(best["audio_quality"], "FLAC")
+
+        # If the user explicitly searches for the Live version, "(Live)" ("2") wins!
+        best_live = self.plex.search_track(title="Last Christmas (Live)", artist="Wham!")
+        self.assertIsNotNone(best_live)
+        self.assertEqual(best_live["id"], "2")
+
     def test_add_remove_and_reorder_plex_tracks(self):
         self.plex.server_url = "http://127.0.0.1:32400"
         self.plex.server_token = "tok-1"

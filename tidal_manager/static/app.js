@@ -1178,6 +1178,28 @@ function filterTracks(paneKey, query) {
 // Track Rendering & Drag and Drop
 // ============================================================================
 
+function formatQualityBadgeHtml(rawQuality) {
+  if (!rawQuality) return "";
+  const q = String(rawQuality).trim();
+  if (!q) return "";
+  const up = q.toUpperCase();
+  if (up === "HI_RES_LOSSLESS" || up === "HI_RES") {
+    return '<span class="badge-quality badge-q-hires" title="TIDAL MAX (Hi-Res Lossless)">MAX</span>';
+  }
+  if (up === "LOSSLESS") {
+    return '<span class="badge-quality badge-q-lossless" title="Lossless 16-bit FLAC">FLAC</span>';
+  }
+  if (up === "HIGH") {
+    return '<span class="badge-quality" title="High (320 kbps AAC)">AAC</span>';
+  }
+  if (up === "LOW") {
+    return '<span class="badge-quality" title="Low (96 kbps AAC)">96k</span>';
+  }
+  const isLossless = /^(FLAC|ALAC|WAV|AIFF|AIF|PCM|DSD|APE|WV)\b/i.test(up);
+  const cls = isLossless ? "badge-quality badge-q-lossless" : "badge-quality";
+  return `<span class="${cls}" title="Audio Quality: ${escapeHtml(q)}">${escapeHtml(q)}</span>`;
+}
+
 function renderTracksList(paneKey) {
   const isA = paneKey === "paneA";
   const pState = state[paneKey];
@@ -1223,6 +1245,7 @@ function renderTracksList(paneKey) {
         <div class="track-name-row">
           <span class="track-name" title="${escapeHtml(t.name)}">${escapeHtml(t.name)}</span>
           ${t.explicit ? '<span class="badge-explicit">E</span>' : ""}
+          ${formatQualityBadgeHtml(t.audio_quality)}
         </div>
         <span class="track-meta" title="${escapeHtml(t.artist)} • ${escapeHtml(t.album)}">${escapeHtml(t.artist)} • ${escapeHtml(t.album)}</span>
       </div>

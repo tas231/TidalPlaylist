@@ -11,6 +11,7 @@ import os
 import random
 import re
 import time
+import unicodedata
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Set, Tuple, Union
@@ -1217,33 +1218,106 @@ class TidalClient:
             results.append(self._format_track(idx, t))
         return results
 
+    def _tidal_quality_rank(self, q_str: Optional[str]) -> int:
+        """Numeric rank for TIDAL audio_quality tiers (highest quality first)."""
+        q = (q_str or "").upper()
+        if "HI_RES" in q or "MASTER" in q:
+            return 4
+        if "LOSSLESS" in q:
+            return 3
+        if "HIGH" in q:
+            return 2
+        if "LOW" in q:
+            return 1
+        return 0
+
+    def _clean_edition_title(self, title: str) -> str:
+        """Strip edition tags like (Radio Edition), (Single Edit), - Remastered, feat., etc."""
+        if not title:
+            return ""
+        edition_kw = (
+            r"feat\.?|ft\.?|featuring|remaster(?:ed)?|version|edition|edit|explicit|clean|deluxe|"
+            r"radio|single|album|original|extended|club|mix|remix|live|acoustic|unplugged|"
+            r"instrumental|karaoke|mono|stereo|bonus|anniversary|re-?recorded"
+        )
+        t = re.sub(
+            rf"\s*[\(\[\{{][^()\[\]\{{}}]*\b(?:{edition_kw})\b[^()\[\]\{{}}]*[\)\]\}}]",
+            "",
+            title.strip(),
+            flags=re.I,
+        ).strip()
+        t = re.sub(rf"\s+[-–—]\s+.*?\b(?:{edition_kw})\b.*$", "", t, flags=re.I).strip()
+        t = re.sub(r"\s+\b(?:feat\.?|ft\.?|featuring)\b\s+.*$", "", t, flags=re.I).strip()
+        return t or title.strip()
+
+    def _norm_match_text(self, text: str) -> str:
+        if not text:
+            return ""
+        s = text.replace("ß", "ss").replace("ẞ", "SS")
+        s = "".join(ch for ch in unicodedata.normalize("NFKD", s) if not unicodedata.combining(ch)).lower()
+        s = s.replace("&", " and ").replace("+", " and ")
+        s = re.sub(r"['’‘`´]", "", s)
+        s = self._clean_edition_title(s)
+        s = re.sub(r"\s*[\(\[\{].*?[\)\]\}]", "", s)
+        s = re.sub(r"[^\w\s]", " ", s)
+        return " ".join(s.split())
+
     def search_track(
         self,
         isrc: Optional[str] = None,
         title: Optional[str] = None,
         artist: Optional[str] = None,
     ) -> Optional[Dict[str, Any]]:
-        """Find best matching track in TIDAL by ISRC, or Title + Artist fallback."""
+        """Find best matching track in TIDAL by ISRC or Title + Artist, preferring highest audio quality (HI_RES_LOSSLESS > LOSSLESS)."""
         if not self.is_logged_in():
             raise TidalAuthError("Not logged in to Tidal")
 
-        # 1. Search by ISRC if available
+        # 1. Search by ISRC if available — among exact ISRC matches, pick highest audio quality!
         if isrc and len(isrc.strip()) == 12:
-            clean_isrc = isrc.strip()
-            hits = self.search_catalog(clean_isrc, limit=5)
-            for hit in hits:
-                if (hit.get("isrc") or "").upper() == clean_isrc.upper():
-                    hit["match_type"] = "isrc"
-                    return hit
+            clean_isrc = isrc.strip().upper()
+            hits = self.search_catalog(clean_isrc, limit=10)
+            isrc_matches = [h for h in hits if (h.get("isrc") or "").upper() == clean_isrc]
+            if isrc_matches:
+                isrc_matches.sort(key=lambda h: self._tidal_quality_rank(h.get("audio_quality")), reverse=True)
+                best_isrc = dict(isrc_matches[0])
+                best_isrc["match_type"] = "isrc"
+                return best_isrc
 
-        # 2. Search by Title + Artist
+        # 2. Search by Title + Artist (handles "(Radio Edition)", "- Remastered", accents) and prefer highest audio quality
         if title:
-            clean_title = re.sub(r"\s*[\(\[][^()\[\]]*(feat|remaster|version|explicit|deluxe)[^()\[\]]*[\)\]]", "", title, flags=re.I).strip()
-            query = f"{clean_title} {artist or ''}".strip()
-            hits = self.search_catalog(query, limit=5)
+            clean_title = self._clean_edition_title(title)
+            primary_artist = re.split(r"[,&/]|feat\.|ft\.", artist or "", flags=re.I)[0].strip() if artist else ""
+            query = f"{clean_title} {primary_artist}".strip()
+            hits = self.search_catalog(query, limit=12)
+            if not hits and primary_artist:
+                hits = self.search_catalog(clean_title, limit=12)
+
             if hits:
-                hits[0]["match_type"] = "title_artist"
-                return hits[0]
+                norm_t = self._norm_match_text(clean_title)
+                norm_a = self._norm_match_text(primary_artist)
+                want_live = bool(re.search(r"\b(live|instrumental|karaoke|acoustic)\b", title, flags=re.I))
+
+                best_hit = None
+                best_rank = (-1, -1, -1, -1)
+                for idx, h in enumerate(hits):
+                    ht = self._norm_match_text(h.get("name") or "")
+                    ha = self._norm_match_text(h.get("artist") or "")
+                    t_score = 3 if ht == norm_t else (2 if (norm_t and (norm_t in ht or ht in norm_t)) else 1)
+                    if norm_a:
+                        a_score = 3 if norm_a == ha else (2 if (norm_a in ha or ha in norm_a) else 0)
+                    else:
+                        a_score = 1
+                    has_live = bool(re.search(r"\b(live|instrumental|karaoke|acoustic)\b", h.get("name") or "", flags=re.I))
+                    ed_score = 2 if (want_live == has_live) else 1
+                    q_score = self._tidal_quality_rank(h.get("audio_quality"))
+                    rank = (t_score, a_score, ed_score, q_score)
+                    if rank > best_rank:
+                        best_rank = rank
+                        best_hit = dict(h)
+
+                chosen = best_hit or dict(hits[0])
+                chosen["match_type"] = "title_artist"
+                return chosen
 
         return None
 

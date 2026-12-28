@@ -10,6 +10,7 @@ import math
 import os
 import random
 import re
+import unicodedata
 import urllib.parse
 import uuid
 from concurrent.futures import ThreadPoolExecutor
@@ -516,6 +517,46 @@ class PlexClient:
             return f"{hrs} hr {mins} min"
         return f"{mins} min"
 
+    def _extract_audio_quality(self, item: Dict[str, Any]) -> Tuple[str, int]:
+        """Extract human-readable audio quality badge and numeric quality score from Plex Media list."""
+        media_list = item.get("Media") or []
+        if not media_list:
+            return "", 0
+
+        best_label = ""
+        best_score = -1
+        lossless_codecs = {"flac", "alac", "wav", "pcm", "aiff", "aif", "dsd", "dff", "dsf", "ape", "wv"}
+        modern_lossy = {"opus", "aac", "vorbis", "ogg"}
+
+        for m in media_list:
+            codec = str(m.get("audioCodec") or m.get("container") or "").lower().strip()
+            container = str(m.get("container") or "").lower().strip()
+            raw_br = m.get("bitrate")
+            try:
+                bitrate = int(raw_br) if raw_br is not None else 0
+            except (TypeError, ValueError):
+                bitrate = 0
+
+            effective_codec = codec if codec else container
+            if effective_codec in lossless_codecs or container in lossless_codecs:
+                disp_codec = (effective_codec if effective_codec in lossless_codecs else container).upper()
+                score = 5000 + (bitrate if bitrate > 0 else 1000)
+                label = f"{disp_codec} {bitrate}k" if bitrate >= 1500 else disp_codec
+            elif effective_codec:
+                disp_codec = "OGG" if effective_codec == "vorbis" else effective_codec.upper()
+                bonus = 35 if effective_codec in modern_lossy else 0
+                score = (bitrate if bitrate > 0 else 160) + bonus
+                label = f"{disp_codec} {bitrate}k" if bitrate > 0 else disp_codec
+            else:
+                score = bitrate
+                label = f"{bitrate}k" if bitrate > 0 else ""
+
+            if score > best_score:
+                best_score = score
+                best_label = label
+
+        return best_label, max(0, best_score)
+
     def _format_plex_track(self, idx: int, item: Dict[str, Any]) -> Dict[str, Any]:
         """Format a Plex audio track Metadata dict into our unified track schema."""
         dur_ms = int(item.get("duration") or 0)
@@ -533,6 +574,7 @@ class PlexClient:
         album_name = item.get("parentTitle") or ""
         thumb_path = item.get("thumb") or item.get("parentThumb") or item.get("grandparentThumb") or ""
         rating_key = str(item.get("ratingKey") or "")
+        audio_quality, quality_score = self._extract_audio_quality(item)
 
         return {
             "index": idx,
@@ -545,6 +587,8 @@ class PlexClient:
             "duration": dur_sec,
             "duration_formatted": f"{mins}:{secs:02d}",
             "explicit": False,
+            "audio_quality": audio_quality,
+            "quality_score": quality_score,
             "isrc": None,
             "uri": f"plex:track:{rating_key}",
             "preview_url": f"/api/plex/stream/{rating_key}" if rating_key else None,
@@ -922,14 +966,68 @@ class PlexClient:
     # Duplicates Finder & Cleaner
     # -------------------------------------------------------------------------
 
+    def _fold_accents(self, s: str) -> str:
+        """Fold accents/diacritics (e.g. Bublé -> Buble, Céline -> Celine, ß -> ss) and Unicode dashes."""
+        if not s:
+            return ""
+        s = s.replace("ß", "ss").replace("ẞ", "SS")
+        s = re.sub(r"[\u2010\u2011\u2012\u2013\u2014\u2015]", "-", s)
+        nfkd = unicodedata.normalize("NFKD", s)
+        return "".join(ch for ch in nfkd if not unicodedata.combining(ch))
+
+    def _clean_base_title(self, title: str) -> str:
+        """Strip edition/remaster/radio-edition/featuring suffixes to isolate the core song title."""
+        if not title:
+            return ""
+        t = title.strip()
+        # 1. Strip bracketed tags like (Radio Edition), [2011 Remaster], (feat. ...), (Single Edit), etc.
+        edition_kw = (
+            r"feat\.?|ft\.?|featuring|remaster(?:ed)?|version|edition|edit|explicit|clean|deluxe|"
+            r"radio|single|album|original|extended|club|mix|remix|live|acoustic|unplugged|"
+            r"instrumental|karaoke|mono|stereo|bonus|anniversary|re-?recorded|vip|dub"
+        )
+        t = re.sub(
+            rf"\s*[\(\[\{{][^()\[\]\{{}}]*\b(?:{edition_kw})\b[^()\[\]\{{}}]*[\)\]\}}]",
+            "",
+            t,
+            flags=re.I,
+        ).strip()
+        # 2. Strip trailing dash suffixes like " - Radio Edition", " - 2011 Remastered", " - Single Edit"
+        t = re.sub(
+            rf"\s+[-–—]\s+.*?\b(?:{edition_kw})\b.*$",
+            "",
+            t,
+            flags=re.I,
+        ).strip()
+        # 3. Strip unbracketed " feat. Artist" / " ft. Artist" at end of title
+        t = re.sub(r"\s+\b(?:feat\.?|ft\.?|featuring)\b\s+.*$", "", t, flags=re.I).strip()
+        return t or title.strip()
+
+    def _detect_special_variants(self, raw_title: str) -> Set[str]:
+        """Detect explicit non-standard song variants (live, acoustic, instrumental, karaoke, remix, festive)."""
+        low = self._fold_accents(raw_title or "").lower()
+        variants: Set[str] = set()
+        checks = {
+            "live": r"\blive\b",
+            "instrumental": r"\binstrumental\b",
+            "karaoke": r"\bkaraoke\b",
+            "acoustic": r"\b(?:acoustic|unplugged)\b",
+            "remix": r"\b(?:remix|club mix|dub mix|vip mix|sped up|slowed)\b",
+            "alt": r"\b(?:extra festive|demo|commentary|a\s*cappella|acapella)\b",
+        }
+        for name, pat in checks.items():
+            if re.search(pat, low):
+                variants.add(name)
+        return variants
+
     def _normalize_string(self, s: str) -> str:
         if not s:
             return ""
-        s = s.lower()
+        s = self._fold_accents(s).lower()
         s = s.replace("&", " and ").replace("+", " and ")
         s = re.sub(r"['’‘`´]", "", s)
+        s = self._clean_base_title(s)
         s = re.sub(r"\s*[\(\[\{].*?[\)\]\}]", "", s)
-        s = re.sub(r"\s+-\s+.*?(remaster|version|edit|mix|mono|stereo|live|deluxe).*$", "", s)
         s = re.sub(r"[^\w\s]", " ", s)
         return " ".join(s.split())
 
@@ -1044,7 +1142,7 @@ class PlexClient:
                 params={
                     "type": 10,
                     "title": clean_q,
-                    "excludeElements": "Media,Genre,Country,Director,Writer,Producer,Role,Similar",
+                    "excludeElements": "Genre,Country,Director,Writer,Producer,Role,Similar",
                     "X-Plex-Container-Start": 0,
                     "X-Plex-Container-Size": limit,
                 },
@@ -1054,9 +1152,9 @@ class PlexClient:
         except Exception as e:
             logger.debug(f"Plex direct library track search error: {e}")
 
-        # 2. Supplement with /search?type=10 only for interactive catalog search (e.g. searching by artist name)
-        #    or if direct /library/all was unsupported by the server.
-        if (not title_only and len(tracks_raw) < 3) or not direct_ok:
+        # 2. Supplement with /search?type=10 whenever direct title prefix query returned 0 hits
+        #    (e.g. curly apostrophe at start of title like "It’s..." vs "It's..."), or for interactive search.
+        if not tracks_raw or (not title_only and len(tracks_raw) < 3) or not direct_ok:
             try:
                 s_params: Dict[str, Any] = {
                     "type": 10,
@@ -1105,40 +1203,39 @@ class PlexClient:
         if not title:
             return None
 
-        # Strip bracketed edition suffixes & trailing "- Remastered 2011" tags
-        clean_title = re.sub(
-            r"\s*[\(\[][^()\[\]]*(feat|ft\.|remaster|version|explicit|deluxe|radio edit|live|mono|stereo|mix|bonus)[^()\[\]]*[\)\]]",
-            "",
-            title,
-            flags=re.I,
-        ).strip()
-        clean_title = re.sub(
-            r"\s+-\s+.*?(remaster|version|radio edit|mono|stereo|live|deluxe|mix).*$",
-            "",
-            clean_title,
-            flags=re.I,
-        ).strip() or title.strip()
+        clean_title = self._clean_base_title(title)
 
-        primary_artist = ""
         all_artist_parts: List[str] = []
         if artist:
             all_artist_parts = [
                 p.strip()
-                for p in re.split(r"[,&/]|feat\.|ft\.|with\s+", artist, flags=re.I)
+                for p in re.split(r"[,&/]|feat\.|ft\.|featuring|with\s+", artist, flags=re.I)
                 if p.strip()
             ]
-            if all_artist_parts:
-                primary_artist = all_artist_parts[0]
 
         norm_target_title = self._normalize_string(clean_title)
-        norm_target_artists = [self._strip_leading_the(self._normalize_string(a)) for a in all_artist_parts if self._normalize_string(a)]
+        norm_target_artists = [
+            self._strip_leading_the(self._normalize_string(a))
+            for a in all_artist_parts
+            if self._normalize_string(a)
+        ]
+        target_variants = self._detect_special_variants(title)
         if not norm_target_title:
             return None
 
         # Build Plex SQLite-friendly title queries:
-        # 1. Exact cleaned title
-        # 2. Longest punctuation/apostrophe-free phrase (handles ASCII "'" vs MusicBrainz curly "’" in Plex SQLite!)
+        # 1. Exact cleaned base title (without "(Radio Edition)", "- Remastered", etc.)
+        # 2. Accent-folded version if title contains accents (e.g. "Feliz Navidad" / "Pokémon")
+        # 3. Longest punctuation/apostrophe-free phrase (handles ASCII "'" vs MusicBrainz curly "’" in Plex SQLite!)
         queries: List[str] = [clean_title]
+        if "'" in clean_title:
+            queries.append(clean_title.replace("'", "’"))
+        if "’" in clean_title:
+            queries.append(clean_title.replace("’", "'"))
+        folded_title = self._fold_accents(clean_title)
+        if folded_title.lower() != clean_title.lower() and folded_title not in queries:
+            queries.append(folded_title)
+
         fragments = [
             frag.strip()
             for frag in re.split(r"['’‘`´&/\-:;!?.,()\[\]]+", clean_title)
@@ -1150,18 +1247,29 @@ class PlexClient:
                 queries.append(longest_frag)
 
         best_hit: Optional[Dict[str, Any]] = None
-        best_score = 0
+        best_rank: Tuple[int, int, int, int] = (-1, -1, -1, -1)
 
-        for q in queries:
+        # Evaluate ALL relevant candidate hits across queries so we never stop before finding a FLAC / higher-bitrate file!
+        seen_hit_ids: Set[str] = set()
+        for q_idx, q in enumerate(queries):
+            # Run fallback fragment queries if primary query returned <3 hits or no lossless match yet
+            if q_idx > 0 and best_rank[0] >= 4 and best_rank[3] >= 5000:
+                break
             hits = self.search_catalog(q, limit=60, title_only=True)
             for hit in hits:
-                h_title = self._normalize_string(hit.get("name") or "")
+                hid = str(hit.get("id") or "")
+                if hid in seen_hit_ids:
+                    continue
+                seen_hit_ids.add(hid)
+
+                raw_hit_name = hit.get("name") or ""
+                h_title = self._normalize_string(raw_hit_name)
                 h_artist_raw = self._normalize_string(hit.get("artist") or "")
                 h_artist = self._strip_leading_the(h_artist_raw)
                 if not h_title:
                     continue
 
-                # 1. Title similarity check
+                # 1. Base Title Similarity (2..4)
                 if h_title == norm_target_title:
                     title_score = 4
                 elif len(norm_target_title) >= 4 and (
@@ -1174,7 +1282,7 @@ class PlexClient:
                 else:
                     continue
 
-                # 2. Artist similarity check (strictly prevents matching wrong cover artist!)
+                # 2. Artist Similarity (1..4; 0 = rejected to avoid wrong cover bands!)
                 artist_score = 0
                 if norm_target_artists:
                     for ta in norm_target_artists:
@@ -1191,14 +1299,28 @@ class PlexClient:
                 else:
                     artist_score = 1
 
-                total_score = title_score * 10 + artist_score
-                if total_score > best_score:
-                    best_score = total_score
+                # 3. Edition / Variant Fidelity (0..3)
+                #    Prefer standard/remaster/radio-edit over Live/Karaoke/Instrumental/Extra-Festive
+                #    UNLESS the source track itself asked for Live/Instrumental/etc.!
+                hit_variants = self._detect_special_variants(raw_hit_name)
+                if hit_variants == target_variants:
+                    edition_score = 3
+                elif target_variants and target_variants.issubset(hit_variants):
+                    edition_score = 2
+                elif not target_variants and hit_variants:
+                    # Candidate is Live/Karaoke/Extra-Festive while user wanted standard studio version
+                    edition_score = 1
+                else:
+                    edition_score = 1
+
+                # 4. Audio Quality Score (FLAC/ALAC/WAV ~6000+ > AAC 320k 355 > MP3 320k 320 > OGG 192k 227 > MP3 192k 192 > MP3 128k 128)
+                quality_score = int(hit.get("quality_score") or 0)
+
+                rank = (title_score, artist_score, edition_score, quality_score)
+                if rank > best_rank:
+                    best_rank = rank
                     best_hit = dict(hit)
                     best_hit["match_type"] = "title_artist"
-
-            if best_score >= 43:
-                break
 
         return best_hit
 
